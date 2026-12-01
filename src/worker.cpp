@@ -114,9 +114,9 @@ int runWorker(const QStringList &args) {
                                                                    : "停止移动未确认，请人工接管角色"}});
         return attackStopped&&cancelled.value("success").toBool();
     };
-    auto stop = [&](const QString &reason, bool failed = false) {
+    auto stop = [&](const QString &reason, bool failed = false, bool needsManual = false, const QString &outcome = {}) {
         residentChannel.reset();residentMode=false;residentState={};
-        cancelMotion();
+        if(!cancelMotion())needsManual=true;
         running = false;
         paused = false;
         reloadPending = false;
@@ -124,7 +124,9 @@ int runWorker(const QStringList &args) {
         legacy.reset();gameplayChannel.reset();dailyPending=false;
         legacyMode=false;legacyPending=false;
         context = {};
-        emitEvent(failed ? "error" : "stopped", {{"message", reason}});
+        QJsonObject result{{"message",reason},{"needs_manual",needsManual}};
+        if(!outcome.isEmpty())result.insert("outcome",outcome);
+        emitEvent(failed ? "error" : "stopped", result);
     };
     QWinEventNotifier targetExit(binding.handle());
     QObject::connect(&targetExit, &QWinEventNotifier::activated, app, [&]() {
@@ -220,11 +222,11 @@ int runWorker(const QStringList &args) {
                 if (running) {
                     if(residentMode){
                         QString e;QJsonObject state;
-                        if(!residentChannel->command(paused?resident::Resume:resident::Pause,state,e)||state.value("state").toInt()==resident::Vm::Failed){stop(e.isEmpty()?state.value("error").toString():e,true);continue;}
+                        if(!residentChannel->command(paused?resident::Resume:resident::Pause,state,e)||state.value("state").toInt()==resident::Vm::Failed){stop(e.isEmpty()?state.value("error").toString():e,true,true);continue;}
                         residentState=state;paused=!paused;emitEvent("paused",{{"paused",paused}});continue;
                     }
                     if (!paused)
-                        if(!cancelMotion()){stop("暂停时停止动作未确认，请人工接管",true);return;}
+                        if(!cancelMotion()){stop("暂停时停止动作未确认，请人工接管",true,true);return;}
                     paused = !paused;
                     emitEvent("paused", {{"paused", paused}});
                 }
@@ -248,7 +250,7 @@ int runWorker(const QStringList &args) {
             if (op != "start")
                 continue;
             if (running) {
-                emitEvent("error", {{"message", "当前任务尚在运行，请先停止"}});
+                emitEvent("error", {{"message", "当前任务尚在运行，请先停止"}, {"needs_manual",true}});
                 continue;
             }
             config = command.value("config").toObject();
@@ -284,7 +286,11 @@ int runWorker(const QStringList &args) {
                     const auto source=prepareResidentScript(legacyDir,path,config,error);
                     if(!error.isEmpty()){emitEvent("error",{{"message",error}});continue;}
                     auto channel=std::make_unique<ResidentChannel>();QJsonObject state;
-                    if(!channel->open(binding.info().pid,binding.info().created,root,error)||!channel->start(source,config,state,error)){emitEvent("error",{{"message",error}});continue;}
+                    if(!channel->open(binding.info().pid,binding.info().created,root,error)){emitEvent("error",{{"message",error}});continue;}
+                    if(!channel->start(source,config,state,error)){
+                        emitEvent("error",{{"message",error},{"needs_manual",true}});
+                        continue;
+                    }
                     residentChannel=std::move(channel);residentState=state;residentMode=true;residentPollDue=0;
                     legacy.reset();gameplayChannel.reset();task.reset();legacyMode=dailyMode=liveMode=livePending=waitMode=false;
                     legacyName=entry.value("name").toString();legacyCombat=entry.value("combat").toBool();legacyKillTask=entry.value("adapter").toString()=="combat_runtime_v1";
@@ -365,18 +371,26 @@ int runWorker(const QStringList &args) {
         if(residentMode){
             if(taskTime.elapsed()<residentPollDue)return;
             residentPollDue=taskTime.elapsed()+500;QString error;QJsonObject state;
-            if(!residentChannel->command(resident::Poll,state,error)){stop(error,true);return;}
+            if(!residentChannel->command(resident::Poll,state,error)){stop(error,true,true);return;}
             QStringList messages;state.insert("task_result",TaskCompletion::takeReceipt(state.value("log").toString(),messages));
             for(const auto &line:messages)emitEvent("decision",{{"kind","resident_log"},{"message",line}});
             residentState=state;
             const auto status=state.value("state").toInt();
-            if(status==resident::Vm::Failed||status==resident::Vm::Stopped){stop(state.value("error").toString("游戏内任务已停止"),true);return;}
+            if(status==resident::Vm::Failed||status==resident::Vm::Stopped){
+                const auto reason=state.value("error").toString("游戏内任务已停止");
+                stop(reason,true,reason.startsWith("Stop attack/motion was not confirmed"));
+                return;
+            }
             if(status!=resident::Vm::Completed)return;
             const auto receipt=state.value("task_result").toObject();
             bool leftScene=false;
             if(config.value("legacy_id").toString()=="zhenlong_combat"){QJsonObject finalState;QString readError;leftScene=liveReader.snapshot(finalState,readError)&&finalState.value("scene_id").toInt()!=config.value("combat_scene").toInt();}
-            const auto judgement=TaskCompletion::judge(TaskCompletion::facts(config,legacyCombat,legacyKillTask,state,leftScene));
-            if(!judgement.accepted){stop(judgement.reason,true);return;}
+            const auto facts=TaskCompletion::facts(config,legacyCombat,legacyKillTask,state,leftScene);
+            const auto judgement=TaskCompletion::judge(facts);
+            if(!judgement.accepted){
+                stop(judgement.reason,true,false,facts.contract.isEmpty()?QString{}:QString("unverified"));
+                return;
+            }
             running=false;residentMode=false;residentChannel.reset();
             auto completed=TaskCompletion::completedEvent(judgement,receipt);completed.remove("event");
             const QJsonObject extra{{"message",receipt.isEmpty()?legacyName+" Lua 已执行结束；完成条件未单独核验":receipt.value("message").toString()},{"backend","resident_lua54"},{"native_calls",state.value("calls")},{"raw_calls",state.value("raw_calls")},{"control_ipc_requests",state.value("ipc_requests")},{"confirmed_kills",state.value("kills")},{"boss_confirmed",state.value("boss")},{"preview",false},{"operation",legacyCombat?"combat":"legacy"}};
@@ -449,8 +463,11 @@ int runWorker(const QStringList &args) {
                     facts.kills=legacyCombatKills;facts.killGoal=config.value("combat_kill_goal").toInt(1);facts.boss=legacyCombatBoss;
                     if(facts.chess){QJsonObject finalState;QString readError;facts.leftScene=liveReader.snapshot(finalState,readError)&&finalState.value("scene_id").toInt()!=config.value("combat_scene").toInt();}
                     const auto judgement=TaskCompletion::judge(facts);
-                    if(!judgement.accepted){stop(judgement.reason,true);return;}
-                    if(legacyCombat&&!cancelMotion()){stop("结束战斗时停止动作未确认，请人工接管",true);return;}
+                    if(!judgement.accepted){
+                        stop(judgement.reason,true,false,facts.contract.isEmpty()?QString{}:QString("unverified"));
+                        return;
+                    }
+                    if(legacyCombat&&!cancelMotion()){stop("结束战斗时停止动作未确认，请人工接管",true,true);return;}
                     running=false;legacyMode=false;legacy.reset();gameplayChannel.reset();
                     emitEvent("completed",{{"verified",judgement.verified},{"message",legacyCombat?QString("%1 完成；确认目标死亡 %2 次%3").arg(legacyName).arg(legacyCombatKills).arg(legacyCombatBoss&&config.value("legacy_id").toString()=="zhenlong_combat"?"，远古棋魂死亡及离场已确认":""):QString("%1 已按原规则执行完毕；游戏动作 %2 次（结果以游戏内为准）").arg(legacyName).arg(legacyActions)},{"actions",legacyActions},{"confirmed_kills",legacyCombatKills},{"boss_confirmed",legacyCombatBoss},{"preview",false},{"operation",legacyCombat?"combat":"legacy"}});return;
                 }
@@ -467,7 +484,7 @@ int runWorker(const QStringList &args) {
                     else values={false};
                 }else if(legacyRequest.host=="stop_motion"){
                     if(!legacyCombat){stop("此任务没有战斗控制能力",true);return;}
-                    if(!cancelMotion()){stop("停止移动/攻击未确认，请人工接管角色",true);return;}
+                    if(!cancelMotion()){stop("停止移动/攻击未确认，请人工接管角色",true,true);return;}
                 }else if(legacyRequest.host=="combat_result"){
                     if(!legacyCombat){stop("此任务没有战斗统计能力",true);return;}
                     if(legacyRequest.detail=="kill")++legacyCombatKills;
@@ -730,8 +747,9 @@ int runWorker(const QStringList &args) {
     emitEvent("ready", {{"header_readable", binding.headerReadable},
                         {"live_position_available", liveAvailable},
                         {"pid", int(binding.info().pid)},
-                        {"message", liveAvailable ? "真实位置读取已就绪；支持洛阳近距离移动，种植待适配"
-                                                  : "只读绑定就绪；" + liveError}});
+                        {"live_unavailable_reason",liveAvailable?QString{}:liveError},
+                        {"message", liveAvailable ? "真实位置读取已就绪"
+                                                  : "仅只读连接，当前无法执行游戏脚本 · " + liveError}});
     int result = app->exec();
     targetExit.setEnabled(false);
     task.reset();

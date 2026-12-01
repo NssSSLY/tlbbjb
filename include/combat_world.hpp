@@ -16,21 +16,21 @@ bool scan(Read read,Enemy enemy,uintptr_t base,int preferred,int server,double x
     out={};uintptr_t manager=0,vt=0,player=0,head=0,root=0;uint64_t count=0;
     auto get=[&](uintptr_t at,auto &v){return read(at,&v,sizeof(v));};
     if(!get(base+managerGlobal,manager)||!get(manager,vt)||vt!=base+managerVtable||!get(manager+0x108,player)
-       ||!get(manager+0xe0,head)||!get(manager+0xe8,count)||count>512||!get(head+8,root))return false;
+       ||!get(manager+0xe0,head)||!get(manager+0xe8,count)||count>2048||!get(head+8,root))return false;
     auto hp=[&](uintptr_t object,float &value){uintptr_t data=0,values=0;return get(object+0x228,data)&&get(data+8,values)&&get(values+8,value)&&std::isfinite(value)&&value>=0&&value<=100;};
     float self=0;if(!hp(player,self))return false;out.selfHp=percent(self);
-    uintptr_t pending[64]{};int top=0,seen=0;double best=radius*radius;
+    uintptr_t pending[128]{};int top=0,seen=0;double best=radius*radius;
     if(root!=head)pending[top++]=root;
     while(top){
         const auto node=pending[--top];if(node==head)continue;
-        if(++seen>int(count)||seen>(preferred>=0?32:512))return false;
+        if(++seen>int(count)||seen>(preferred>=0?32:2048))return false;
         struct Node{uintptr_t left,parent,right;uint8_t color,nil,pad[6];int32_t key,pad2;uintptr_t object;} n{};
         static_assert(sizeof(Node)==48);
         if(!read(node,&n,sizeof(n))||n.nil)return false;
         if(preferred>=0){
             // Revalidate an existing target with one tree lookup, rather than rescanning the scene per cast.
             if(n.key!=preferred){const auto child=preferred<n.key?n.left:n.right;if(child!=head){if(!child)return false;pending[top++]=child;}continue;}
-        }else for(auto child:{n.left,n.right})if(child!=head){if(top>=64||!child)return false;pending[top++]=child;}
+        }else for(auto child:{n.left,n.right})if(child!=head){if(top>=128||!child)return false;pending[top++]=child;}
         if(!get(n.object,vt))return false;
         if(vt!=base+npcVtable||n.object==player)continue; // excludes players, pets, drops and scenery
         Target t;t.client=n.key;t.object=n.object;float pos[3]{};uint8_t removed=0;

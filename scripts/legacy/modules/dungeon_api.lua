@@ -177,7 +177,7 @@ function DungeonApi.new()
     api.mechanisms=function()
         local before=assert(api.world(),'机制快照前场景不可读')
         local scene,count,text=R.host('mechanism_snapshot')
-        assert(scene==before.scene and valid(count,0,512) and type(text)=='string','机制快照不可读或场景变化')
+        assert(scene==before.scene and valid(count,0,2048) and type(text)=='string','机制快照不可读或场景变化')
         local rows,seen={},{}
         for line in text:gmatch('[^\n]+') do
             local k,id,server,x,y=line:match('^(%d+)\t(%d+)\t(-?%d+)\t([^\t]+)\t([^\t]+)$')

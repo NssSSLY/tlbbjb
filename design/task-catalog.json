@@ -2247,6 +2247,13 @@
           "default": 1
         },
         {
+          "key": "mazei_route",
+          "label": "巡图路线",
+          "type": "choice",
+          "choices": ["现用路线", "冰焰 V8 路线"],
+          "default": "现用路线"
+        },
+        {
           "key": "mazei_minutes",
           "label": "运行时长（分钟）",
           "type": "number",

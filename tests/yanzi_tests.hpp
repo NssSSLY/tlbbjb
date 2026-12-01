@@ -219,9 +219,11 @@ template<class Test>void yanziTests(const QString &root,Test test){
     test("yanzi_native_loot_type_identity_range_and_interface",[&]{
         QByteArray memory(0x30000,0);const uintptr_t self=0x1000,head=0x2000,node=0x3000,obj=0x9000,input=0xa000;
         auto put=[&](uintptr_t at,auto v){must(at+sizeof(v)<=size_t(memory.size()),"Loot fixture bounds");std::memcpy(memory.data()+at,&v,sizeof(v));};
-        uintptr_t openFn=combat::openLootFunction;
+        uintptr_t openFn=combat::openLootFunction,talkFn=combat::talkNpcFunction,skSelf=combat::useSkillSelfFunction,skTarget=combat::useSkillTargetFunction,skPos=combat::useSkillPosFunction;
         auto read=[&](uintptr_t at,void *to,size_t n){
-            uintptr_t result=at==combat::managerGlobal?0x8000:at==combat::inputGlobal?input:at==combat::inputVtable+0x110?openFn:0;
+            uintptr_t result=at==combat::managerGlobal?0x8000:at==combat::inputGlobal?input
+                :at==combat::inputVtable+0x110?openFn:at==combat::inputVtable+0x100?talkFn
+                :at==combat::inputVtable+0xd0?skSelf:at==combat::inputVtable+0xc8?skTarget:at==combat::inputVtable+0xc0?skPos:0;
             if(result&&n==sizeof(result)){std::memcpy(to,&result,n);return true;}
             if(at+n>size_t(memory.size()))return false;
             std::memcpy(to,memory.constData()+at,n);return true;
@@ -239,6 +241,22 @@ template<class Test>void yanziTests(const QString &root,Test test){
         put(obj+0x48,uint8_t(1));must(!combat::lootOpenReady(read,0,self,input,50,500),"Removed package accepted");put(obj+0x48,uint8_t(0));
         openFn++;must(!combat::lootOpenReady(read,0,self,input,50,500),"Foreign input function accepted");openFn--;
         put(input,uintptr_t(7));must(!combat::lootOpenReady(read,0,self,input,50,500),"Foreign input class accepted");
+        put(input,combat::inputVtable);
+        // Native NPC talk readiness: requires npcVtable, matching identity, distance <= 15, and inputVtable+0x100 == talkNpcFunction.
+        must(!combat::npcTalkReady(read,0,self,input,50,500),"ItemBox accepted as talk NPC");
+        put(obj,combat::npcVtable);
+        must(combat::npcTalkReady(read,0,self,input,50,500),"Current close NPC rejected for native talk");
+        must(!combat::npcTalkReady(read,0,self,input,50,501),"Reused NPC identity accepted for native talk");
+        put(obj+0x4c,96.f);must(!combat::npcTalkReady(read,0,self,input,50,500),"Remote NPC (>15) accepted for native talk");put(obj+0x4c,82.f);
+        put(obj+0x48,uint8_t(1));must(!combat::npcTalkReady(read,0,self,input,50,500),"Removed NPC accepted for native talk");put(obj+0x48,uint8_t(0));
+        talkFn++;must(!combat::npcTalkReady(read,0,self,input,50,500),"Foreign talk function accepted");talkFn--;
+        // Native skill cast readiness: mode 0 (self), mode 1 (target <= 45), mode 2 (ground pos <= 35).
+        must(combat::skillCastReady(read,0,self,input,0,-1,-1,0,0),"Self native skill rejected");
+        must(combat::skillCastReady(read,0,self,input,1,50,500,0,0),"Target native skill rejected");
+        must(!combat::skillCastReady(read,0,self,input,1,50,501,0,0),"Reused target accepted for native skill");
+        must(combat::skillCastReady(read,0,self,input,2,-1,-1,90.f,210.f),"In-range ground skill rejected");
+        must(!combat::skillCastReady(read,0,self,input,2,-1,-1,140.f,200.f),"Out-of-range (>35) ground skill accepted");
+        skPos++;must(!combat::skillCastReady(read,0,self,input,2,-1,-1,90.f,210.f),"Foreign ground skill slot accepted");skPos--;
     });
     QFile f(QCoreApplication::applicationDirPath()+"/yanzi-tests.json");must(f.open(QIODevice::WriteOnly),"Yanzi report unavailable");f.write(QJsonDocument(report).toJson());
 }

@@ -46,6 +46,9 @@
 #include <QFontMetrics>
 
 #include <QGroupBox>
+#include <QHeaderView>
+#include <QSplitter>
+#include <QStackedWidget>
 
 #include <QImage>
 
@@ -145,6 +148,8 @@ struct MainWindow::Session {
 
     QElapsedTimer heartbeat;
 
+    QString liveUnavailableReason;
+
     QJsonArray queue;
 
     FlowRunner flow;
@@ -169,29 +174,80 @@ MainWindow::MainWindow(const QString &requestedRoot,const QString &script,bool t
 
     QString error;store_.load(error);
 
-    setWindowTitle("TLBB 启动器 · 0.15.0");resize(690,360);setMinimumSize(620,330);setFont(QFont("Microsoft YaHei UI",9));
+    setWindowTitle(QStringLiteral("TLBB 中控台 · " TLBB_APP_VERSION));resize(1180,720);setMinimumSize(880,540);setFont(QFont("Microsoft YaHei UI",9));
 
-    setStyleSheet(QStringLiteral("QWidget{background:#f3f5f7;color:#1d2c3f;} QLineEdit,QComboBox,QListWidget{background:white;border:1px solid #cbd3df;padding:5px;} QPushButton{background:white;border:1px solid #cbd3df;border-radius:3px;padding:5px 9px;} QGroupBox{border:1px solid #cbd3df;margin-top:8px;padding:10px;} QGroupBox::title{subcontrol-origin:margin;left:8px;padding:0 4px;}") + checkboxStyleSheet());
+    setStyleSheet(QStringLiteral("QWidget{background:#f3f5f7;color:#1d2c3f;} QLineEdit,QComboBox,QListWidget,QTableWidget{background:white;border:1px solid #cbd3df;padding:3px;} QPushButton{background:white;border:1px solid #cbd3df;border-radius:3px;padding:4px 8px;} QGroupBox{border:1px solid #cbd3df;margin-top:6px;padding:6px;} QGroupBox::title{subcontrol-origin:margin;left:8px;padding:0 4px;}") + checkboxStyleSheet());
 
-    auto *central=new QWidget;setCentralWidget(central);auto *outer=new QVBoxLayout(central);outer->setContentsMargins(12,12,12,8);
+    auto *central=new QWidget;setCentralWidget(central);auto *outer=new QVBoxLayout(central);outer->setContentsMargins(6,6,6,4);outer->setSpacing(5);
 
-    auto *path=new QHBoxLayout;path->addWidget(new QLabel("游戏目录"));root_=new QLineEdit(requestedRoot.isEmpty()?store_.launcher.value("game_root").toString("E:/game/tlbb"):requestedRoot);path->addWidget(root_,1);auto *browse=new QPushButton("浏览"),*savePath=new QPushButton("保存");path->addWidget(browse);path->addWidget(savePath);outer->addLayout(path);
+    auto *bar=new QHBoxLayout;bar->setSpacing(5);bar->addWidget(new QLabel("目录"));root_=new QLineEdit(requestedRoot.isEmpty()?store_.launcher.value("game_root").toString("E:/game/tlbb"):requestedRoot);bar->addWidget(root_,1);auto *browse=new QPushButton("浏览"),*savePath=new QPushButton("保存"),*toggleLogin=new QPushButton("账号/登录"),*mountAllBtn=new QPushButton("挂载全部"),*startAllBtn=new QPushButton("一键全启"),*stopAllBtn=new QPushButton("一键全停");autoMount_=new QCheckBox("自动挂载");autoMount_->setChecked(!testMode_);auto *start=new QPushButton("开始游戏");startButton_=start;start->setObjectName("startGame");start->setStyleSheet("background:#146e78;color:white;padding:4px 12px;");bar->addWidget(browse);bar->addWidget(savePath);bar->addWidget(toggleLogin);bar->addWidget(autoMount_);bar->addWidget(mountAllBtn);bar->addWidget(startAllBtn);bar->addWidget(stopAllBtn);bar->addWidget(start);outer->addLayout(bar);
 
     connect(browse,&QPushButton::clicked,this,[this]{if(loginWorker_||launchTime_.isValid())return;auto folder=QFileDialog::getExistingDirectory(this,"选择游戏安装目录",root_->text());if(!folder.isEmpty()){root_->setText(QDir::toNativeSeparators(folder));saveLauncher();}});
 
     connect(savePath,&QPushButton::clicked,this,[this]{saveLauncher();status_->setText(QFileInfo::exists(gameRoot()+"/Launch.exe")?"目录已保存":"目录已保存；未找到 Launch.exe");refreshGames();syncHotkeys();});
 
-    auto *row=new QHBoxLayout;auto *left=new QVBoxLayout;accounts_=new QListWidget;accounts_->setMaximumWidth(205);accounts_->setMinimumWidth(150);left->addWidget(accounts_,1);auto *ab=new QHBoxLayout;auto *add=new QPushButton("添加账号"),*edit=new QPushButton("编辑");ab->addWidget(add);ab->addWidget(edit);left->addLayout(ab);row->addLayout(left);
+    loginDrawer_=new QWidget;loginDrawer_->setObjectName("loginDrawer");loginDrawer_->setMaximumHeight(138);auto *row=new QHBoxLayout(loginDrawer_);row->setContentsMargins(0,0,0,0);row->setSpacing(6);auto *left=new QVBoxLayout;left->setSpacing(4);accounts_=new QListWidget;accounts_->setMaximumWidth(210);accounts_->setMinimumWidth(160);left->addWidget(accounts_,1);auto *ab=new QHBoxLayout;auto *add=new QPushButton("添加账号"),*edit=new QPushButton("编辑");ab->addWidget(add);ab->addWidget(edit);left->addLayout(ab);row->addLayout(left);
 
-    auto *group=new QGroupBox("登录配置");auto *form=new QFormLayout(group);district_=new QComboBox;district_->setEditable(true);district_->addItem("网通-华北网通一区");server_=new QComboBox;server_->setEditable(true);server_->addItem("五台山");district_->lineEdit()->setPlaceholderText("选择或输入游戏大区");server_->lineEdit()->setPlaceholderText("选择或输入服务器名称");role_=new QComboBox;form->addRow("大区",district_);form->addRow("服务器",server_);form->addRow("角色",role_);multi_=new QCheckBox("允许多开");multi_->setChecked(true);multi_->hide();row->addWidget(group,1);outer->addLayout(row,1);
+    auto *group=new QGroupBox("登录配置");auto *form=new QFormLayout(group);form->setContentsMargins(6,6,6,6);form->setVerticalSpacing(4);district_=new QComboBox;district_->setEditable(true);district_->addItem("网通-华北网通一区");server_=new QComboBox;server_->setEditable(true);server_->addItem("五台山");district_->lineEdit()->setPlaceholderText("选择或输入游戏大区");server_->lineEdit()->setPlaceholderText("选择或输入服务器名称");role_=new QComboBox;form->addRow("大区",district_);form->addRow("服务器",server_);auto *roleControls=new QWidget;
+    auto *roleRow=new QHBoxLayout(roleControls);
+    roleRow->setContentsMargins(0,0,0,0);
+    roleRow->addWidget(role_,1);
+    auto *manualLaunch=new QPushButton("打开官方启动器");
+    roleRow->addWidget(manualLaunch);
+    form->addRow("角色",roleControls);
+    multi_=new QCheckBox("允许多开");multi_->setChecked(true);multi_->hide();row->addWidget(group,1);outer->addWidget(loginDrawer_);
 
-    auto *bottom=new QHBoxLayout;status_=new QLabel(error.isEmpty()?"就绪":error);status_->setWordWrap(true);bottom->addWidget(status_,1);auto *start=new QPushButton("开始游戏");startButton_=start;start->setObjectName("startGame");start->setStyleSheet("background:#146e78;color:white;padding:7px 18px;");bottom->addWidget(start);outer->addLayout(bottom);
+    toggleLogin->setObjectName("toggleLoginDrawer");
+    toggleLogin->setCheckable(true);
+    loginDrawer_->hide();
+    connect(toggleLogin,&QPushButton::toggled,loginDrawer_,&QWidget::setVisible);
+    connect(manualLaunch,&QPushButton::clicked,this,[this,toggleLogin]{
+        if(loginWorker_||launchTime_.isValid()){
+            status_->setText("请先取消当前登录流程");
+            return;
+        }
+        const auto root=gameRoot();
+        const auto launcher=QDir(root).filePath("Launch.exe");
+        if(!QFileInfo(launcher).isFile()||!QProcess::startDetached(launcher,{},root)){
+            status_->setText("官方启动器未能打开，请检查游戏目录");
+            return;
+        }
+        toggleLogin->setChecked(false);
+        status_->setText("已打开官方启动器，请在游戏窗口手动登录");
+    });
+    connect(mountAllBtn,&QPushButton::clicked,this,[this]{mountAllGames();});
+    connect(startAllBtn,&QPushButton::clicked,this,[this]{startAll();});
+    connect(stopAllBtn,&QPushButton::clicked,this,[this]{stopAll();});
+
+    auto *split=new QSplitter(Qt::Horizontal);
+    auto *side=new QWidget;auto *sideLayout=new QVBoxLayout(side);sideLayout->setContentsMargins(0,0,0,0);sideLayout->setSpacing(4);
+    gamesTable_=new QTableWidget(0,4);gamesTable_->setHorizontalHeaderLabels({"PID","角色","场景","状态"});gamesTable_->verticalHeader()->setVisible(false);gamesTable_->verticalHeader()->setDefaultSectionSize(24);gamesTable_->setSelectionBehavior(QAbstractItemView::SelectRows);gamesTable_->setSelectionMode(QAbstractItemView::SingleSelection);gamesTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);gamesTable_->horizontalHeader()->setSectionResizeMode(0,QHeaderView::ResizeToContents);gamesTable_->horizontalHeader()->setSectionResizeMode(1,QHeaderView::ResizeToContents);gamesTable_->horizontalHeader()->setSectionResizeMode(2,QHeaderView::ResizeToContents);gamesTable_->horizontalHeader()->setSectionResizeMode(3,QHeaderView::Stretch);
+    sideLayout->addWidget(gamesTable_,1);
+    auto *hint=new QLabel("单击切号 · 双击挂载 · Home 呼出 · End 解绑");hint->setStyleSheet("color:#5b6b7f;font-size:11px;");sideLayout->addWidget(hint);
+    side->setMinimumWidth(220);side->setMaximumWidth(340);
+    split->addWidget(side);
+
+    panelStack_=new QStackedWidget;
+    emptyPage_=new QWidget;auto *el=new QVBoxLayout(emptyPage_);auto *emptyMsg=new QLabel("尚未选中已挂载的游戏窗口。\n\n• 已运行的游戏将自动出现在左侧列表（勾选“自动挂载”会自动接入，或双击对应行手动挂载）；\n• 也可点击上方“开始游戏”启动并自动登录新客户端；\n• 所有角色的任务计划、战斗、日志均内嵌于此单一窗口，不再弹出多个分散窗口。");emptyMsg->setWordWrap(true);emptyMsg->setStyleSheet("color:#4a5d73;padding:24px;");el->addWidget(emptyMsg);el->addStretch();
+    panelStack_->addWidget(emptyPage_);
+    split->addWidget(panelStack_);
+    split->setStretchFactor(0,0);split->setStretchFactor(1,1);split->setSizes({250,900});
+    outer->addWidget(split,1);
+
+    connect(gamesTable_,&QTableWidget::cellClicked,this,[this](int r,int){auto *item=gamesTable_->item(r,0);if(!item)return;const quint32 pid=item->data(Qt::UserRole).toUInt();if(sessions_.contains(pid))selectConsoleSession(pid,false);});
+    connect(gamesTable_,&QTableWidget::cellDoubleClicked,this,[this](int r,int){auto *item=gamesTable_->item(r,0);if(!item)return;const quint32 pid=item->data(Qt::UserRole).toUInt();if(!sessions_.contains(pid))bind(pid,"console",{},true);else selectConsoleSession(pid,true);});
+
+    auto *bottom=new QHBoxLayout;status_=new QLabel(error.isEmpty()?"就绪":error);status_->setWordWrap(true);bottom->addWidget(status_,1);outer->addLayout(bottom);
 
     connect(add,&QPushButton::clicked,this,[this]{editAccount(true);});connect(edit,&QPushButton::clicked,this,[this]{editAccount(false);});
 
     connect(accounts_,&QListWidget::currentRowChanged,this,[this](int){if(!loading_)chooseAccount(accounts_->currentItem()?accounts_->currentItem()->data(Qt::UserRole).toString():QString());});
 
-    connect(district_,&QComboBox::currentTextChanged,this,[this]{if(!loading_){fillRoles();saveLauncher();}});connect(server_,&QComboBox::currentTextChanged,this,[this]{if(!loading_){fillRoles();saveLauncher();}});connect(role_,&QComboBox::currentIndexChanged,this,[this]{if(!loading_)saveLauncher();});connect(multi_,&QCheckBox::toggled,this,[this]{saveLauncher();});connect(start,&QPushButton::clicked,this,[this]{launchGame();});loadAccounts();
+    connect(district_,&QComboBox::currentTextChanged,this,[this]{if(!loading_){fillRoles();saveLauncher();}});connect(server_,&QComboBox::currentTextChanged,this,[this]{if(!loading_){fillRoles();saveLauncher();}});connect(role_,&QComboBox::currentIndexChanged,this,[this]{if(!loading_)saveLauncher();});connect(multi_,&QCheckBox::toggled,this,[this]{saveLauncher();});connect(start,&QPushButton::clicked,this,[this,toggleLogin]{
+        launchGame();
+        if(loginWorker_||launchTime_.isValid())toggleLogin->setChecked(false);
+    });
+    loadAccounts();
 
     workerJob_=CreateJobObjectW(nullptr,nullptr);if(workerJob_){JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};limits.BasicLimitInformation.LimitFlags=JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE|JOB_OBJECT_LIMIT_PROCESS_MEMORY|JOB_OBJECT_LIMIT_JOB_MEMORY;limits.ProcessMemoryLimit=192ULL*1024*1024;limits.JobMemoryLimit=512ULL*1024*1024;JOBOBJECT_CPU_RATE_CONTROL_INFORMATION cpu{};cpu.ControlFlags=JOB_OBJECT_CPU_RATE_CONTROL_ENABLE|JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP;cpu.CpuRate=1000;if(!SetInformationJobObject(workerJob_,JobObjectExtendedLimitInformation,&limits,sizeof(limits))||!SetInformationJobObject(workerJob_,JobObjectCpuRateControlInformation,&cpu,sizeof(cpu))){CloseHandle(workerJob_);workerJob_=nullptr;}}
 
@@ -250,7 +306,7 @@ void MainWindow::editAccount(bool isNew){if(loginWorker_||launchTime_.isValid())
 
 GameInfo MainWindow::gameInfo(quint32 pid)const{for(const auto &g:discoverGames(gameRoot()))if(g.pid==pid)return g;return {};}
 
-void MainWindow::refreshGames(){games_=discoverGames(gameRoot());for(auto key:toasts_.keys())if(!IsWindow(reinterpret_cast<HWND>(key))){auto *old=toasts_.take(key);old->deleteLater();}if(!launchTime_.isValid())return;if(launchTime_.elapsed()>600000||(officialStartTime_.isValid()&&officialStartTime_.elapsed()>90000)){launchTime_.invalidate();if(refreshTimer_)refreshTimer_->setInterval(1000);setLoginBusy(false);status_->setText("官方启动步骤超时，未发送账号密码；查看 data/logs/login-events.jsonl");loginAudit("official_launch_timeout");return;}
+void MainWindow::refreshGames(){games_=discoverGames(gameRoot());for(auto key:toasts_.keys())if(!IsWindow(reinterpret_cast<HWND>(key))){auto *old=toasts_.take(key);old->deleteLater();}if(!testMode_&&autoMount_&&autoMount_->isChecked()&&!launchTime_.isValid()){for(const auto &g:games_)if(g.pid&&g.window&&!sessions_.contains(g.pid)&&!manualDetached_.contains(g.pid))bind(g.pid,"auto",{},false);}refreshConsoleTable();if(!launchTime_.isValid())return;if(launchTime_.elapsed()>600000||(officialStartTime_.isValid()&&officialStartTime_.elapsed()>90000)){launchTime_.invalidate();if(refreshTimer_)refreshTimer_->setInterval(1000);setLoginBusy(false);status_->setText("官方启动步骤超时，未发送账号密码；查看 data/logs/login-events.jsonl");loginAudit("official_launch_timeout");return;}
 
     HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);if(snapshot!=INVALID_HANDLE_VALUE){QHash<quint32,quint32> parents;PROCESSENTRY32W e{};e.dwSize=sizeof(e);if(Process32FirstW(snapshot,&e))do{parents.insert(e.th32ProcessID,e.th32ParentProcessID);}while(Process32NextW(snapshot,&e));CloseHandle(snapshot);for(int pass=0;pass<8;++pass){bool changed=false;for(auto i=parents.begin();i!=parents.end();++i)if(!launchFamily_.contains(i.key())&&launchFamily_.contains(i.value())){launchFamily_.insert(i.key());changed=true;}if(!changed)break;}}
 
@@ -449,7 +505,7 @@ void MainWindow::bind(quint32 pid,const QString &source,QJsonObject identity,boo
 
     auto *s=new Session;s->context=new QObject(this);if(!s->binding.open(pid,gameRoot(),info.created)){toast(info,"绑定失败："+s->binding.error);delete s->context;delete s;return;}
 
-    s->info=info;s->source=source;s->identity=identity;s->id=QUuid::createUuid().toString(QUuid::WithoutBraces);s->key=identity.value("account").toString().isEmpty()?"unassigned/"+QString::number(pid)+"/"+info.created:ClientStore::roleKey(identity);QJsonObject saved;QString profileNote;const auto state=store_.loadProfile(s->key,saved,profileNote);s->profileLocked=state==ClientStore::ProfileState::Damaged;s->panel=new SessionPanel(info,saved);s->heartbeat.start();sessions_.insert(pid,s);if(!profileNote.isEmpty())QTimer::singleShot(0,s->context,[this,s,profileNote]{if(sessions_.values().contains(s))append(s,profileNote);});
+    s->info=info;s->source=source;s->identity=identity;s->id=QUuid::createUuid().toString(QUuid::WithoutBraces);s->key=identity.value("account").toString().isEmpty()?"unassigned/"+QString::number(pid)+"/"+info.created:ClientStore::roleKey(identity);QJsonObject saved;QString profileNote;const auto state=store_.loadProfile(s->key,saved,profileNote);s->profileLocked=state==ClientStore::ProfileState::Damaged;manualDetached_.remove(pid);const bool embed=!testMode_;s->panel=new SessionPanel(info,saved,embed);s->heartbeat.start();sessions_.insert(pid,s);if(embed&&panelStack_){panelStack_->addWidget(s->panel);s->panel->activateRequested=[this,pid]{selectConsoleSession(pid,true);};}if(!profileNote.isEmpty())QTimer::singleShot(0,s->context,[this,s,profileNote]{if(sessions_.values().contains(s))append(s,profileNote);});
 
     s->panel->runRequested=[this,s](QJsonArray q){runQueue(s,q);};s->panel->flowRequested=[this,s](QJsonObject plan){runPlan(s,plan);};s->panel->pauseRequested=[this,s]{if(!s->flow.active())return;s->flow.pause(!s->flow.paused());if(s->running)send(s,{{"op","pause"}});s->status=s->flow.status();updatePanel(s);};s->panel->stopRequested=[this,s]{s->flow.stop();s->queueActive=false;send(s,{{"op","stop"}});s->status="已停止";updatePanel(s);};s->panel->reloadRequested=[this,s]{send(s,{{"op","reload"}});};s->panel->detachRequested=[this,s]{detach(s->info.pid,"用户解绑");};s->panel->saveRequested=[this,s]{if(saveProfile(s))append(s,"此角色配置已保存");};s->panel->copyRequested=[this,s]{copyProfile(s);};s->panel->associateRequested=[this,s]{associate(s);};
     s->panel->favoritesChanged=[this,s]{saveProfile(s);};
@@ -474,17 +530,23 @@ void MainWindow::bind(quint32 pid,const QString &source,QJsonObject identity,boo
 
     s->panel->shown=[this,s]{if(auto *label=toasts_.value(s->info.window))label->hide();};
 
-    if(show)s->panel->showForGame();
+    if(show)s->panel->showForGame();else if(!testMode_&&panelStack_&&panelStack_->currentWidget()==emptyPage_)selectConsoleSession(pid,false);
 
-    append(s,"会话已建立，等待 Worker 就绪");updatePanel(s);
+    append(s,"会话已建立，等待 Worker 就绪");updatePanel(s);refreshConsoleTable();
 
 }
 
-void MainWindow::release(Session *s){if(sessions_.value(s->info.pid)!=s)return;saveProfile(s);sessions_.remove(s->info.pid);s->exitWatch->setEnabled(false);s->binding.close();for(auto *dialog:s->panel->findChildren<QDialog*>())dialog->reject();s->panel->retire();s->panel->deleteLater();s->context->deleteLater();delete s;syncHotkeys();}
+void MainWindow::release(Session *s){if(sessions_.value(s->info.pid)!=s)return;saveProfile(s);sessions_.remove(s->info.pid);s->exitWatch->setEnabled(false);s->binding.close();for(auto *dialog:s->panel->findChildren<QDialog*>())dialog->reject();if(panelStack_&&panelStack_->indexOf(s->panel)>=0){panelStack_->removeWidget(s->panel);if(panelStack_->currentWidget()==nullptr||panelStack_->currentWidget()==s->panel)panelStack_->setCurrentWidget(sessions_.isEmpty()?static_cast<QWidget*>(emptyPage_):static_cast<QWidget*>(sessions_.values().first()->panel));}s->panel->retire();s->panel->deleteLater();s->context->deleteLater();delete s;refreshConsoleTable();syncHotkeys();}
 
-void MainWindow::send(Session *s,QJsonObject c){if(!s||s->detaching||s->worker->state()!=QProcess::Running)return;c.insert("session",s->id);auto data=QJsonDocument(c).toJson(QJsonDocument::Compact)+"\n";if(data.size()>8192||s->worker->bytesToWrite()>65536){append(s,"控制队列已满");return;}s->worker->write(data);}
+bool MainWindow::send(Session *s,QJsonObject command){
+    if(!s||s->detaching||s->worker->state()!=QProcess::Running)return false;
+    command.insert("session",s->id);
+    const auto data=QJsonDocument(command).toJson(QJsonDocument::Compact)+"\n";
+    if(data.size()>8192||s->worker->bytesToWrite()>65536){append(s,"控制队列已满");return false;}
+    return s->worker->write(data)==data.size();
+}
 
-void MainWindow::detach(quint32 pid,const QString &reason){if(loginPid_==pid)cancelLogin();auto *s=sessions_.value(pid);if(!s||s->detaching)return;s->flow.stop();s->queueActive=false;saveProfile(s);send(s,{{"op","quit"}});s->detaching=true;s->ready=false;s->running=false;s->exitWatch->setEnabled(false);s->panel->hide();toast(s->info,reason+" · 已停止脚本并解绑，不关闭游戏");s->worker->closeWriteChannel();QTimer::singleShot(1500,s->context,[s]{if(s->worker->state()!=QProcess::NotRunning)s->worker->kill();});}
+void MainWindow::detach(quint32 pid,const QString &reason){if(loginPid_==pid)cancelLogin();if(reason=="用户解绑"||reason=="End 解绑")manualDetached_.insert(pid);auto *s=sessions_.value(pid);if(!s||s->detaching)return;s->flow.stop();s->queueActive=false;saveProfile(s);send(s,{{"op","quit"}});s->detaching=true;s->ready=false;s->running=false;s->exitWatch->setEnabled(false);if(!panelStack_||panelStack_->indexOf(s->panel)<0)s->panel->hide();toast(s->info,reason+" · 已停止脚本并解绑，不关闭游戏");s->worker->closeWriteChannel();QTimer::singleShot(1500,s->context,[s]{if(s->worker->state()!=QProcess::NotRunning)s->worker->kill();});refreshConsoleTable();}
 
 void MainWindow::handle(Session *s,const QJsonObject &event){
 
@@ -492,7 +554,14 @@ void MainWindow::handle(Session *s,const QJsonObject &event){
 
     if(type=="heartbeat"){s->bytes=qint64(event.value("private_commit_bytes").toDouble());s->live=event.value("live_state").toObject();s->liveAvailable=event.value("live_position_available").toBool();if(s->panel->isVisible())updatePanel(s);return;}
 
-    if(type=="ready"){s->ready=true;s->liveAvailable=event.value("live_position_available").toBool();s->status="绑定成功";toast(s->info,"已绑定 · Home 面板 / End 解绑");}
+    if(type=="ready"){
+        s->ready=true;
+        s->liveAvailable=event.value("live_position_available").toBool();
+        s->liveUnavailableReason=event.value("live_unavailable_reason").toString();
+        s->status=s->liveAvailable?"会话已连接":"仅只读连接";
+        toast(s->info,s->liveAvailable?"已连接 · Home 面板 / End 解绑":
+              "仅只读连接 · 当前无法执行游戏脚本");
+    }
 
     if(type=="started"){s->running=true;s->status=event.value("mode").toString()=="preview"?"预演运行":"任务运行";}
 
@@ -503,7 +572,7 @@ void MainWindow::handle(Session *s,const QJsonObject &event){
         const auto outcome=result.outcome;const bool limited=outcome=="limit_reached";
         s->running=false;s->status=!verified?"脚本结束 · 完成条件未核验":limited?"已达上限":outcome=="already_done"?"此前已完成":event.value("preview").toBool()?"预演完成":"任务完成";
         auto completed=s->flow.finish(verified,outcome);
-        if(!verified)append(s,"Lua 已结束，但未确认任务达成；按本项失败策略处理，不删除定时配置");
+        if(!verified&&!completed.isEmpty())append(s,"任务结果未核验 · "+s->flow.failureStatus());
         if(verified&&!limited&&completed.value("scheduled").toBool()&&s->flow.deleteCompleted()){
             completed.remove("scheduled");auto profile=s->panel->profile();profile.insert("scheduled",FlowRunner::withoutNode(profile.value("scheduled").toArray(),completed));s->panel->setProfile(profile);saveProfile(s);
         }
@@ -512,7 +581,14 @@ void MainWindow::handle(Session *s,const QJsonObject &event){
 
     if(type=="stopped"){s->running=false;s->flow.stop();s->queueActive=false;s->status="已停止";}
 
-    if(type=="error"||type=="blocked"){s->running=false;s->flow.finish(false);s->queueActive=s->flow.active();s->status="执行被阻止 · "+s->flow.status();}
+    if(type=="error"||type=="blocked"){
+        s->running=false;
+        const bool needsManual=event.value("needs_manual").toBool();
+        const auto outcome=event.value("outcome").toString(type=="blocked"?"blocked":"failed");
+        const auto node=s->flow.finish(false,outcome,QDate::currentDate(),needsManual);
+        s->queueActive=s->flow.active();
+        if(!node.isEmpty())append(s,"本项"+s->flow.states().value(node.value("node_id").toString()).toString()+" · "+s->flow.failureStatus());
+    }
 
     if(type=="target_exited")detach(s->info.pid,"游戏已退出");
 
@@ -555,6 +631,32 @@ void MainWindow::runQueue(Session *s,QJsonArray queue){
 
 }
 
+static QString planNodeIssue(const QJsonObject &node,const QJsonArray &catalog,bool liveAvailable) {
+    const auto id=node.value("task").toString();
+    if(id==FlowRunner::dayBreakTask)return {};
+    if(id=="luoyang_move")return "洛阳坐标移动测试项已移除，请从保存的任务列表删除该项";
+    const auto task=plannedTask(catalog,id);
+    if(task.value("planning_only").toBool())return "任务尚未适配："+task.value("name").toString()+" · "+plannedTaskReason(task);
+
+    const auto params=node.value("params").toObject();
+    if(QJsonDocument(params).toJson(QJsonDocument::Compact).size()>6000)return "单节点参数过大";
+    const auto mode=params.value("mode").toString("live");
+    QString error;
+    if(id=="wait")return validateWaitConfig(params,error)?QString{}:error;
+    if(id=="daily_sign"){
+        if(!liveAvailable)return "签到需要已登录且版本已适配的角色";
+        return validateDailySignConfig(params,error)?QString{}:error;
+    }
+    if(mode=="legacy"){
+        if(!liveAvailable)return "原脚本任务需要已登录且版本已适配的角色";
+        if(params.value("legacy_id").toString()!=id)return "任务与脚本入口不一致";
+        return validateLegacyConfig(params,error)?QString{}:error;
+    }
+    if(id!="plant")return "该任务尚未适配："+id;
+    if(mode!="preview")return "真实任务接口尚未适配";
+    return validatePlantConfig(params,error)?QString{}:error;
+}
+
 void MainWindow::runPlan(Session *s,QJsonObject plan){
 
     if(!s->ready||s->detaching||s->running||s->flow.active()){append(s,"当前会话未就绪或已有流程运行，请先停止");return;}
@@ -568,35 +670,17 @@ void MainWindow::runPlan(Session *s,QJsonObject plan){
                 n.insert("params",p);nodes[i]=n;}}
         plan.insert(key,nodes);}
     QString error;if(!FlowRunner::validate(plan,error)){append(s,error);return;}
-      const auto taskCatalog=ClientStore::readJson(QCoreApplication::applicationDirPath()+"/tasks/catalog.json").value("tasks").toArray();
-
-    for(const auto &key:{"queue","scheduled"})for(const auto &value:plan.value(key).toArray()){
-
-        if(QString(key)=="scheduled"&&!plan.value("flow").toObject().value("monitor_scheduled").toBool(true))continue;
-
-        const auto n=value.toObject();if(!n.value("enabled").toBool())continue;auto p=n.value("params").toObject();const auto id=n.value("task").toString();const auto mode=p.value("mode").toString(id=="luoyang_move"?"live_move":"live");
-          if(id=="luoyang_move"){append(s,"洛阳坐标移动测试项已移除，请从保存的任务列表删除该项；流程未开始");return;}
-          const auto task=plannedTask(taskCatalog,id);
-          if(task.value("planning_only").toBool()){append(s,"任务尚未适配，两个列表均未开始："+task.value("name").toString()+"；"+plannedTaskReason(task));return;}
-
-        if(QJsonDocument(p).toJson(QJsonDocument::Compact).size()>6000){append(s,"单节点参数过大，流程未开始");return;}
-
-        if(id=="wait"){if(!validateWaitConfig(p,error)){append(s,error);return;}continue;}
-
-        if(id=="daily_sign"){if(!s->liveAvailable||!validateDailySignConfig(p,error)){append(s,error.isEmpty()?"签到需要已登录且版本已适配的角色":error);return;}continue;}
-
-        if(mode=="legacy"){if(!s->liveAvailable||p.value("legacy_id").toString()!=id||!validateLegacyConfig(p,error)){append(s,error.isEmpty()?"原脚本任务需要已登录且版本已适配的角色":error);return;}continue;}
-
-        if(id!="plant"&&id!="luoyang_move"){append(s,"该任务尚未适配，两个列表均未开始："+id);return;}
-
-        if(mode!="preview"&&(id!="luoyang_move"||mode!="live_move")){append(s,"真实任务接口尚未适配，流程未开始");return;}
-
-        if(mode=="live_move"&&!s->liveAvailable){append(s,"真实位置不可用，流程未开始");return;}
-
-        if(id=="luoyang_move")p.insert("operation","move");
-
-        if(!validatePlantConfig(p,error)){append(s,error);return;}
-
+    if(!plan.value("flow").toObject().value("continue_on_failure").toBool()){
+        const auto catalog=ClientStore::readJson(QCoreApplication::applicationDirPath()+"/tasks/catalog.json").value("tasks").toArray();
+        for(const auto &key:{"queue","scheduled"}){
+            if(QString(key)=="scheduled"&&!plan.value("flow").toObject().value("monitor_scheduled").toBool(true))continue;
+            for(const auto &entry:plan.value(key).toArray()){
+                const auto node=entry.toObject();
+                if(!node.value("enabled").toBool())continue;
+                error=planNodeIssue(node,catalog,s->liveAvailable);
+                if(!error.isEmpty()){append(s,error+"，计划未开始");return;}
+            }
+        }
     }
 
     s->flow.setJournalPath(store_.root+"/runs/"+QString::fromLatin1(QCryptographicHash::hash(s->key.toUtf8(),QCryptographicHash::Sha256).toHex())+".json");
@@ -611,7 +695,26 @@ void MainWindow::runNext(Session *s){
     const auto node=s->flow.poll(QDateTime::currentDateTime());s->queueActive=s->flow.active();s->status=s->flow.status();
     if(!s->flow.journalError().isEmpty()){append(s,s->flow.journalError());s->status=s->flow.journalError();}
 
-    if(!node.isEmpty()){auto p=node.value("params").toObject();const auto id=node.value("task").toString();const auto savedMode=p.take("mode").toString(id=="luoyang_move"?"live_move":"live");const auto mode=id=="wait"?QString("wait"):id=="daily_sign"?QString("daily_sign"):savedMode;if(id=="luoyang_move")p.insert("operation","move");s->running=true;send(s,{{"op","start"},{"mode",mode},{"config",p}});}
+    if(!node.isEmpty()){
+        const auto catalog=ClientStore::readJson(QCoreApplication::applicationDirPath()+"/tasks/catalog.json").value("tasks").toArray();
+        const auto issue=planNodeIssue(node,catalog,s->liveAvailable);
+        if(!issue.isEmpty()){
+            s->flow.finish(false,"blocked");
+            s->queueActive=s->flow.active();
+            append(s,"无法开始："+issue+" · "+s->flow.failureStatus());
+        }else{
+            auto params=node.value("params").toObject();
+            const auto id=node.value("task").toString();
+            const auto savedMode=params.take("mode").toString("live");
+            const auto mode=id=="wait"?QString("wait"):id=="daily_sign"?QString("daily_sign"):savedMode;
+            s->running=send(s,{{"op","start"},{"mode",mode},{"config",params}});
+            if(!s->running){
+                s->flow.finish(false,"unverified",QDate::currentDate(),true);
+                s->queueActive=s->flow.active();
+                append(s,"任务启动指令未完整提交 · "+s->flow.failureStatus());
+            }
+        }
+    }
 
     updatePanel(s);
 
@@ -619,7 +722,7 @@ void MainWindow::runNext(Session *s){
 
 bool MainWindow::saveProfile(Session *s){if(!s||!s->panel)return false;if(s->profileLocked){append(s,"角色配置文件损坏，已停止自动保存以保留原文件："+QDir::toNativeSeparators(store_.profilePath(s->key)));return false;}QString error;bool ok=store_.saveProfile(s->key,s->panel->profile(),error);if(!ok)append(s,error);return ok;}
 
-void MainWindow::updatePanel(Session *s){if(s&&s->panel){s->panel->runtime(s->status,s->ready&&!s->detaching,s->running||s->flow.active(),s->live,s->bytes);if(s->panel->isVisible())s->panel->flowStates(s->flow.states());}}
+void MainWindow::updatePanel(Session *s){if(s&&s->panel){s->panel->runtime(s->status,s->ready&&!s->detaching,s->running||s->flow.active(),s->live,s->bytes);if(s->panel->isVisible())s->panel->flowStates(s->flow.states());refreshConsoleTable();}}
 
 void MainWindow::associate(Session *s){auto list=store_.launcher.value("accounts").toArray();if(list.isEmpty()){append(s,"先在启动器添加账号，再关联角色槽位");return;}QStringList choices;QVector<QJsonObject> identities;for(const auto &v:list){auto a=v.toObject();for(int slot=1;slot<=3;++slot){choices<<QString("%1 / %2 / 角色 %3").arg(a.value("alias").toString(),server_->currentText()).arg(slot);identities.append(QJsonObject{{"account",a.value("id")},{"district",district_->currentText()},{"server",server_->currentText()},{"slot",slot}});}}
 
@@ -648,15 +751,23 @@ void MainWindow::copyProfile(Session *s){
 
 }
 
-quint32 MainWindow::foregroundGame()const{HWND w=GetForegroundWindow();DWORD pid=0;GetWindowThreadProcessId(w,&pid);if(pid==GetCurrentProcessId()){HWND top=GetAncestor(w,GA_ROOT);for(auto *s:sessions_)if(!s->detaching&&reinterpret_cast<HWND>(s->panel->winId())==top)return s->info.pid;return 0;}return isGamePath(processPath(pid),gameRoot())?pid:0;}
+quint32 MainWindow::foregroundGame()const{HWND w=GetForegroundWindow();DWORD pid=0;GetWindowThreadProcessId(w,&pid);if(pid==GetCurrentProcessId()){HWND top=GetAncestor(w,GA_ROOT);if(top==reinterpret_cast<HWND>(winId())&&panelStack_){if(auto *p=dynamic_cast<SessionPanel*>(panelStack_->currentWidget()))return p->game.pid;}for(auto *s:sessions_)if(!s->detaching&&reinterpret_cast<HWND>(s->panel->winId())==top)return s->info.pid;return 0;}return isGamePath(processPath(pid),gameRoot())?pid:0;}
 
 void MainWindow::syncHotkeys(){if(testMode_)return;bool applicable=foregroundGame()!=0;if(applicable){DWORD pid=0;GetWindowThreadProcessId(GetForegroundWindow(),&pid);if(pid==GetCurrentProcessId()&&(qobject_cast<QLineEdit*>(qApp->focusWidget())||qobject_cast<QAbstractSpinBox*>(qApp->focusWidget())))applicable=false;}auto update=[&](int id,UINT key,bool &flag){if(applicable&&!flag){flag=RegisterHotKey(nullptr,id,MOD_NOREPEAT,key);if(!flag)hotkeyError_=GetLastError();}if(!applicable&&flag){UnregisterHotKey(nullptr,id);flag=false;}};update(0x5101,VK_HOME,homeRegistered_);update(0x5102,VK_END,endRegistered_);update(0x5103,VK_INSERT,insertRegistered_);}
 
-bool MainWindow::dispatchHotkey(quintptr id){auto pid=foregroundGame();if(id==0x5101&&pid){bind(pid);return true;}if(id==0x5102&&pid){detach(pid,"End 解绑");return true;}if(id==0x5103&&pid){auto *s=sessions_.value(pid);if(s){if(s->panel->isVisible())s->panel->hide();else s->panel->showForGame();}return true;}if(id==0x5104){stopAll();return true;}return false;}
+bool MainWindow::dispatchHotkey(quintptr id){auto pid=foregroundGame();if(id==0x5101&&pid){bind(pid);return true;}if(id==0x5102&&pid){detach(pid,"End 解绑");return true;}if(id==0x5103&&pid){auto *s=sessions_.value(pid);if(s){if(!testMode_){if(isVisible()&&panelStack_&&panelStack_->currentWidget()==s->panel)hide();else selectConsoleSession(pid,true);}else{if(s->panel->isVisible())s->panel->hide();else s->panel->showForGame();}}return true;}if(id==0x5104){stopAll();return true;}return false;}
+
+void MainWindow::refreshConsoleTable(){if(!gamesTable_)return;QSet<quint32> pids;QVector<quint32> order;for(const auto &g:games_)if(g.pid){pids.insert(g.pid);order.push_back(g.pid);}for(auto pid:sessions_.keys())if(!pids.contains(pid)){pids.insert(pid);order.push_back(pid);}gamesTable_->blockSignals(true);gamesTable_->setRowCount(order.size());int activeRow=-1;const auto *activePanel=panelStack_?dynamic_cast<SessionPanel*>(panelStack_->currentWidget()):nullptr;for(int i=0;i<order.size();++i){const quint32 pid=order[i];auto *s=sessions_.value(pid);QString role=s?s->panel->profile().value("nickname").toString():QString();if(role.isEmpty())role=s?s->identity.value("alias").toString("未关联"):"未挂载";QString map=(s&&s->live.value("position_valid").toBool())?s->live.value("map").toString():"-";QString st=s?(s->liveUnavailableReason.isEmpty()?s->status:QString("只读 · 脚本不可执行")):"双击挂载";auto *c0=new QTableWidgetItem(QString::number(pid));c0->setData(Qt::UserRole,pid);gamesTable_->setItem(i,0,c0);gamesTable_->setItem(i,1,new QTableWidgetItem(role));gamesTable_->setItem(i,2,new QTableWidgetItem(map));auto *stateItem=new QTableWidgetItem(st);if(s)stateItem->setToolTip(s->liveUnavailableReason.isEmpty()?s->status:s->liveUnavailableReason);gamesTable_->setItem(i,3,stateItem);if(activePanel&&activePanel->game.pid==pid)activeRow=i;}if(activeRow>=0)gamesTable_->selectRow(activeRow);gamesTable_->blockSignals(false);}
+
+void MainWindow::selectConsoleSession(quint32 pid,bool raiseWindow){auto *s=sessions_.value(pid);if(!s||!s->panel)return;if(panelStack_&&panelStack_->indexOf(s->panel)>=0)panelStack_->setCurrentWidget(s->panel);updatePanel(s);if(raiseWindow){showNormal();raise();activateWindow();}}
+
+void MainWindow::mountAllGames(){manualDetached_.clear();games_=discoverGames(gameRoot());int mounted=0;for(const auto &g:games_)if(g.pid&&g.window&&!sessions_.contains(g.pid)){bind(g.pid,"mount_all",{},false);++mounted;}refreshConsoleTable();status_->setText(mounted?QString("已发起挂载 %1 个游戏窗口").arg(mounted):"当前没有未挂载的游戏窗口");}
+
+void MainWindow::startAll(){int started=0;for(auto *s:sessions_)if(s&&s->ready&&!s->detaching&&!s->running&&!s->flow.active()){s->panel->triggerStart();++started;}status_->setText(started?QString("已启动 %1 个已挂载窗口的任务计划").arg(started):"没有可启动的空闲已挂载窗口");}
 
 bool MainWindow::nativeEventFilter(const QByteArray &,void *message,qintptr *){auto *m=static_cast<MSG*>(message);if(m->message!=WM_HOTKEY)return false;lastHotkey_=m->wParam;return dispatchHotkey(m->wParam);}
 
-void MainWindow::stopAll(){cancelLogin();for(auto *s:sessions_){s->flow.stop();s->queueActive=false;send(s,{{"op","stop"}});}}
+void MainWindow::stopAll(){cancelLogin();for(auto *s:sessions_){s->flow.stop();s->queueActive=false;send(s,{{"op","stop"}});}refreshConsoleTable();}
 
 void MainWindow::quitClient(){if(quitting_)return;quitting_=true;cancelLogin();saveLauncher();for(auto pid:sessions_.keys())detach(pid,"软件退出");QTimer::singleShot(1700,qApp,&QCoreApplication::quit);}
 
@@ -666,7 +777,7 @@ bool MainWindow::saveScreenshot(const QString &path){show();qApp->processEvents(
 
 bool MainWindow::bindForSmoke(quint32 pid){if(!testMode_)return false;bind(pid,"smoke",{},false);QElapsedTimer timer;timer.start();while(timer.elapsed()<3000){qApp->processEvents();auto *s=sessions_.value(pid);if(s&&s->ready)return true;QThread::msleep(5);}return false;}
 
-QJsonObject MainWindow::diagnostics()const{QJsonArray sessions;for(auto *s:sessions_)sessions.append(QJsonObject{{"pid",int(s->info.pid)},{"created",s->info.created},{"ready",s->ready},{"running",s->running},{"source",s->source},{"worker_pid",double(s->worker->processId())},{"worker_private_commit_bytes",double(s->bytes)},{"live_position_available",s->liveAvailable},{"panel",s->panel->diagnostics()}});return {{"version","0.15.0"},{"protected_game_pid",int(protectedGamePid_)},{"protected_account_key",protectedAccountId_},{"protected_login_guard",!protectedLoginFingerprint_.isEmpty()},{"launcher_status",status_->text()},{"login_busy",loginWorker_!=nullptr},{"launch_ticket_active",launchTime_.isValid()},{"resource_job_configured",workerJob_!=nullptr},{"sessions",sessions},{"account_count",store_.launcher.value("accounts").toArray().size()},{"multi_open",multi_->isChecked()},{"hotkey_home_registered",homeRegistered_},{"last_hotkey",double(lastHotkey_)},{"hotkey_error",int(hotkeyError_)},{"foreground_game",int(foregroundGame())},{"foreground_window",QString::number(quintptr(GetForegroundWindow()))},{"configured_game_root",gameRoot()},{"native_gameplay_tested",false},{"automatic_authentication_available",true},{"automatic_authentication_live_verified",false},{"login_worker_pid",loginWorker_?double(loginWorker_->processId()):0},{"role_nickname_reader_available",true}};}
+QJsonObject MainWindow::diagnostics()const{QJsonArray sessions;for(auto *s:sessions_)sessions.append(QJsonObject{{"pid",int(s->info.pid)},{"created",s->info.created},{"ready",s->ready},{"running",s->running},{"source",s->source},{"worker_pid",double(s->worker->processId())},{"worker_private_commit_bytes",double(s->bytes)},{"live_position_available",s->liveAvailable},{"panel",s->panel->diagnostics()}});return {{"version",QStringLiteral(TLBB_APP_VERSION)},{"protected_game_pid",int(protectedGamePid_)},{"protected_account_key",protectedAccountId_},{"protected_login_guard",!protectedLoginFingerprint_.isEmpty()},{"launcher_status",status_->text()},{"login_drawer_expanded",!loginDrawer_->isHidden()},{"login_busy",loginWorker_!=nullptr},{"launch_ticket_active",launchTime_.isValid()},{"resource_job_configured",workerJob_!=nullptr},{"sessions",sessions},{"account_count",store_.launcher.value("accounts").toArray().size()},{"multi_open",multi_->isChecked()},{"hotkey_home_registered",homeRegistered_},{"last_hotkey",double(lastHotkey_)},{"hotkey_error",int(hotkeyError_)},{"foreground_game",int(foregroundGame())},{"foreground_window",QString::number(quintptr(GetForegroundWindow()))},{"configured_game_root",gameRoot()},{"native_gameplay_tested",false},{"automatic_authentication_available",true},{"automatic_authentication_live_verified",false},{"login_worker_pid",loginWorker_?double(loginWorker_->processId()):0},{"role_nickname_reader_available",true}};}
 
 int MainWindow::runUiTests(const QString &fixtureRoot,const QString &report){
 
@@ -681,6 +792,14 @@ int MainWindow::runUiTests(const QString &fixtureRoot,const QString &report){
     auto press=[&](quint32 pid,UINT key,quintptr command){auto g=gameInfo(pid);require(g.window!=0,"Fixture window missing");ShowWindow(reinterpret_cast<HWND>(g.window),SW_RESTORE);SetForegroundWindow(reinterpret_cast<HWND>(g.window));wait([&]{return foregroundGame()==pid;},500);syncHotkeys();if(foregroundGame()==pid&&homeRegistered_){INPUT input[2]{};input[0].type=input[1].type=INPUT_KEYBOARD;input[0].ki.wVk=WORD(key);input[1].ki.wVk=WORD(key);input[1].ki.dwFlags=KEYEVENTF_KEYUP;require(SendInput(2,input,sizeof(INPUT))==2,"Fixture key input failed");}else{physicalHotkeys=false;if(command==0x5101)bind(pid,"home",{},false);if(command==0x5102)detach(pid,"测试 End");}qApp->processEvents();};
 
     try{
+
+        auto *loginToggle=findChild<QPushButton*>("toggleLoginDrawer");
+        require(loginToggle&&loginDrawer_->isHidden()&&!loginToggle->isChecked(),"Login drawer reserves space on startup");
+        loginToggle->click();
+        require(!loginDrawer_->isHidden()&&loginToggle->isChecked(),"Login drawer did not open");
+        loginToggle->click();
+        require(loginDrawer_->isHidden(),"Login drawer did not collapse");
+        record("Account configuration stays collapsed until opened");
 
         require(testMode_&&QFileInfo::exists(fixtureRoot+"/.owned-binding-fixture"),"Only owned fixture roots may be tested");root_->setText(fixtureRoot);testMode_=false;activeWindow=this;qApp->installNativeEventFilter(this);foregroundHook_=SetWinEventHook(EVENT_SYSTEM_FOREGROUND,EVENT_SYSTEM_FOREGROUND,nullptr,onForeground,0,0,WINEVENT_OUTOFCONTEXT);
 
@@ -724,7 +843,7 @@ int MainWindow::runUiTests(const QString &fixtureRoot,const QString &report){
 
         record("38 reference routes and 72 assistant references persist independently without enabling actions; original points are previewed");
 
-        auto profile=a->panel->profile();auto taskParams=profile.value("tasks").toObject();taskParams.insert("plant",QJsonObject{{"mode","preview"},{"x",360},{"y",317},{"rounds",1},{"tolerance",0.3},{"timeout_seconds",20}});profile.insert("tasks",taskParams);profile.insert("flow",QJsonObject{{"loop",false},{"daily_scheduled",false},{"monitor_scheduled",true},{"delete_completed",true}});a->panel->setProfile(profile);a->panel->selectTab("所有功能");
+        auto profile=a->panel->profile();auto taskParams=profile.value("tasks").toObject();taskParams.insert("plant",QJsonObject{{"mode","preview"},{"x",360},{"y",317},{"rounds",1},{"tolerance",0.3},{"timeout_seconds",20}});profile.insert("tasks",taskParams);profile.insert("flow",QJsonObject{{"loop",false},{"daily_scheduled",false},{"monitor_scheduled",true},{"delete_completed",true}});a->panel->setProfile(profile);a->panel->selectTab("计划");
 
         const int expectedCatalog=ClientStore::readJson(QCoreApplication::applicationDirPath()+"/tasks/catalog.json").value("tasks").toArray().size();
         auto *library=a->panel->findChild<QTableWidget*>("taskLibrary");auto *search=a->panel->findChild<QLineEdit*>("taskSearch");require(library&&search&&library->rowCount()==expectedCatalog,"Task library incomplete");search->setText("签到");require(library->rowCount()==1&&library->item(0,2)->text()=="已接入·待实测","Daily sign integration status missing");
@@ -734,7 +853,7 @@ int MainWindow::runUiTests(const QString &fixtureRoot,const QString &report){
         search->setText("天龙助手");require(aliased>0&&library->rowCount()>=aliased,"Reference script tasks missing");for(int row=0;row<library->rowCount();++row)require(library->item(row,2)->text()=="已接入·待实测","Reference script status missing");search->setText("洛阳坐标移动");require(library->rowCount()==0,"Removed movement task is still listed");
         search->setText("种植");int plantRow=-1;for(int row=0;row<library->rowCount();++row)if(library->item(row,0)->data(Qt::UserRole).toString()=="plant")plantRow=row;require(plantRow>=0,"Plant preview task missing");QMetaObject::invokeMethod(library,"cellDoubleClicked",Qt::DirectConnection,Q_ARG(int,plantRow),Q_ARG(int,0));
 
-        QCheckBox *destination=nullptr;for(auto *c:a->panel->findChildren<QCheckBox*>())if(c->text()=="双击添加到定时列表")destination=c;require(destination,"Schedule destination toggle missing");destination->setChecked(true);
+        auto *destination=a->panel->findChild<QTabWidget*>("planLists");require(destination,"Plan tabs missing");destination->setCurrentIndex(1);
 
         const QTime current=QTime::currentTime();a->panel->findChild<QTimeEdit*>("scheduleStart")->setTime(current.addSecs(-60));a->panel->findChild<QTimeEdit*>("scheduleEnd")->setTime(current.addSecs(1800));QMetaObject::invokeMethod(library,"cellDoubleClicked",Qt::DirectConnection,Q_ARG(int,plantRow),Q_ARG(int,0));
 
@@ -743,7 +862,7 @@ int MainWindow::runUiTests(const QString &fixtureRoot,const QString &report){
         auto snap=a->panel->profile();auto drafts=snap.value("tasks").toObject();auto draft=drafts.value("plant").toObject();draft.insert("x",361);drafts.insert("plant",draft);snap.insert("tasks",drafts);a->panel->setProfile(snap);require(a->panel->profile().value("queue").toArray()[0].toObject().value("params").toObject().value("x").toInt()==360,"Queue parameters followed draft edits");
         const auto fixturePlantParams=a->panel->profile().value("queue").toArray()[0].toObject().value("params").toObject();
 
-        search=a->panel->findChild<QLineEdit*>("taskSearch");search->clear();a->panel->selectTab("所有功能");a->panel->showForGame();qApp->processEvents();a->panel->screenshot(QFileInfo(report).absolutePath()+"/all-functions.png");record("Task search and double-click destinations create independent regular and timed parameter snapshots");
+        search=a->panel->findChild<QLineEdit*>("taskSearch");search->clear();a->panel->selectTab("计划");a->panel->showForGame();qApp->processEvents();a->panel->screenshot(QFileInfo(report).absolutePath()+"/all-functions.png");record("Task search and double-click destinations create independent regular and timed parameter snapshots");
 
         updatePanel(a);a->panel->findChild<QPushButton*>("startFlow")->click();require(a->flow.active()||a->running,"Preview plan did not start");require(wait([&]{return !a->flow.active()&&!a->running;},8000),"Preview flow did not finish");require(a->flow.states().size()==2,"Both executor paths did not run");require(a->panel->profile().value("scheduled").toArray().isEmpty(),"Successful timed task not removed from unchanged draft");record("One executor runs timed and regular preview nodes and deletes only confirmed unchanged timed drafts");
 
@@ -764,7 +883,12 @@ int MainWindow::runUiTests(const QString &fixtureRoot,const QString &report){
             QJsonObject bad{{"node_id","bad_entry"},{"task","not_registered"},{"enabled",true},{"params",QJsonObject{{"mode","legacy"},{"legacy_id","not_registered"},{"engine","游戏内 Lua"},{"timeout_seconds",300}}}};
             runPlan(a,{{"queue",QJsonArray{good,bad}},{"scheduled",QJsonArray{}},{"flow",QJsonObject{}}});a->liveAvailable=previousLive;
             require(!a->flow.active()&&!a->running,"A missing later entry started the earlier queue task");
-            record("Full queue preflight rejects an unregistered later script before any task starts");
+            record("Strict plan rejects an unregistered later script before any task starts");
+            runPlan(a,{{"queue",QJsonArray{bad,good}},{"scheduled",QJsonArray{}},{"flow",QJsonObject{{"continue_on_failure",true}}}});
+            require(a->flow.active()&&a->flow.states().value("bad_entry")==QJsonValue("无法开始"),"Bad entry was not isolated");
+            require(wait([&]{return !a->flow.active()&&!a->running;},8000),"Remaining plan did not finish after a blocked task");
+            require(a->flow.states().value("before_bad")==QJsonValue("完成"),"Valid task after blocked entry did not complete");
+            record("Continuing plan skips an unregistered task and completes the next preview");
             const auto savedProfile=a->panel->profile();auto draft=savedProfile;
             QJsonObject unknown{{"node_id","unverified_timed"},{"task","tlzz_haoqi"},{"enabled",true},{"start_minute",0},{"end_minute",1439},{"params",QJsonObject{{"failure","停止队列"}}}};
             draft.insert("scheduled",QJsonArray{unknown});a->panel->setProfile(draft);QString flowError;

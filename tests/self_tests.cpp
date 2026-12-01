@@ -185,6 +185,21 @@ int runSelfTests(const QString &root, const QString &reportPath) {
         n.insert("node_id","night-delete");
         require(flow.start({{"queue",QJsonArray{}},{"scheduled",QJsonArray{n}},{"flow",QJsonObject{{"daily_scheduled",true},{"delete_completed",true}}}},error),qPrintable(error));flow.poll(moment("2026-10-25T23:00:00+08:00"));flow.finish(true);require(flow.poll(moment("2026-10-26T23:00:00+08:00")).isEmpty()&&!flow.active(),"Deleted timed node repeated next day");
     });
+    test("regular_queue_next_day_after_cross_midnight_finish", [&] {
+        FlowRunner flow;
+        QString error;
+        auto plan=QJsonObject{{"queue",QJsonArray{node("first")}},{"scheduled",QJsonArray{}},{"flow",QJsonObject{{"next_day",true}}}};
+        const auto start=moment("2026-11-28T23:59:00+08:00");
+        const auto end=start.addSecs(120);
+        require(flow.start(plan,error),qPrintable(error));
+        require(flow.poll(start).value("node_id")=="first","First day missing");
+        flow.finish(true,{},end.date());
+        require(flow.poll(end).isEmpty()&&flow.active(),"Overnight completion restarted early");
+        require(flow.poll(start).isEmpty()&&flow.poll(end).isEmpty(),"Clock rollback replayed queue");
+        require(flow.poll(end.addDays(1)).value("node_id")=="first","Next day missing");
+        flow.stop();
+        require(flow.poll(end.addDays(2)).isEmpty(),"Stopped daily queue restarted");
+    });
     test("flow_loop_limit_and_failure_policy_release_executor", [&] {
         FlowRunner flow;QString error;require(flow.start({{"queue",QJsonArray{node("a")}},{"scheduled",QJsonArray{}},{"flow",QJsonObject{{"loop",true},{"loop_limit",2}}}},error),qPrintable(error));
         const auto now=moment("2026-10-25T10:00:00+08:00");require(!flow.poll(now).isEmpty(),"First loop missing");flow.finish(true);require(flow.poll(now).isEmpty(),"Loop spun in same poll");require(!flow.poll(now).isEmpty(),"Second loop missing");flow.finish(true);flow.poll(now);require(!flow.active(),"Loop limit ignored");

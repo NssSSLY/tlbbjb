@@ -1,9 +1,10 @@
 ﻿param([ValidateRange(1,8)][int]$Jobs=4,[switch]$SkipTests)
 $ErrorActionPreference='Stop'
 . (Join-Path $PSScriptRoot 'env.ps1')
-$taskRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$taskBuild=Join-Path $taskRoot '.tools\build\client-0.15.0'
-$taskRelease=Join-Path $taskRoot 'dist\TLBBClient-0.15.0'
+. (Join-Path $PSScriptRoot 'release-paths.ps1')
+. (Join-Path $PSScriptRoot 'release-python.ps1')
+$taskPython=Resolve-TlbbPython
+$taskRelease=$taskStage
 $taskExe=Join-Path $taskRelease 'TLBB.exe'
 $running=@(Get-Process -Name TLBB -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $taskExe })
 if($running.Count){throw '请先从托盘退出发布目录中的 TLBB 客户端，再生成新版；不需要关闭游戏。'}
@@ -45,7 +46,7 @@ foreach($taskUnused in @('generic','networkinformation','tls','imageformats','Qt
     $taskUnusedPath=Join-Path $taskRuntime $taskUnused
     if(Test-Path -LiteralPath $taskUnusedPath){Remove-Item -LiteralPath $taskUnusedPath -Recurse -Force}
 }
-& python -B (Join-Path $PSScriptRoot 'make-runtime-pack.py') $taskRuntime (Join-Path $taskRelease 'TLBBRuntime.dll') --mingw $env:TLBB_MINGW_ROOT --work (Join-Path $taskBuild 'runtime-pack')
+& $taskPython -B (Join-Path $PSScriptRoot 'make-runtime-pack.py') $taskRuntime (Join-Path $taskRelease 'TLBBRuntime.dll') --mingw $env:TLBB_MINGW_ROOT --work (Join-Path $taskBuild 'runtime-pack')
 if($LASTEXITCODE -ne 0){throw 'Runtime pack failed'}
 # Rule scripts stay plain files under scripts\, editable in place; only data\ holds accounts, logs and what the program writes.
 $taskScripts=Join-Path $taskRelease 'scripts'

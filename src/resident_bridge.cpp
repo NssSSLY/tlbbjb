@@ -76,21 +76,29 @@ struct Adapter:Host {
             return {Value(int(ids.size())),Value(std::move(result))};
         }
         if(op=="mechanism_snapshot"||op=="loot_snapshot"){
-            const auto s=world();const auto began=GetTickCount64();
-            auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=8&&live::read(GetCurrentProcess(),at,to,n);};
-            std::vector<combat::Mechanism> rows;
-            if(!combat::mechanismSnapshot(read,base,s.player,rows,op=="loot_snapshot"))throw std::runtime_error("Mechanism/loot object layout/list changed");
+            const auto s=world();std::vector<combat::Mechanism> rows;bool ok=false;
+            for(int attempt=0;attempt<3&&!ok;++attempt){
+                const auto began=GetTickCount64();
+                auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=25&&live::read(GetCurrentProcess(),at,to,n);};
+                ok=combat::mechanismSnapshot(read,base,s.player,rows,op=="loot_snapshot");
+            }
+            if(!ok)throw std::runtime_error("Mechanism/loot object layout/list changed");
             std::string text;char line[160];
             for(const auto &o:rows){std::snprintf(line,sizeof(line),"%d\t%d\t%d\t%.9g\t%.9g\n",o.kind,o.client,o.server,double(o.x),double(o.y));text+=line;}
             return {Value(s.scene),Value(int(rows.size())),Value(std::move(text))};
         }
         if(op=="resource_objects"){
             // 矿地 objects: identity, position, resource type and name from the resource definition.
-            const auto s=world();const auto began=GetTickCount64();
-            auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=12&&live::read(GetCurrentProcess(),at,to,n);};
+            const auto s=world();std::vector<combat::Mechanism> rows;bool ok=false;
+            for(int attempt=0;attempt<3&&!ok;++attempt){
+                const auto began=GetTickCount64();
+                auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=25&&live::read(GetCurrentProcess(),at,to,n);};
+                ok=combat::mechanismSnapshot(read,base,s.player,rows,2);
+            }
+            if(!ok)throw std::runtime_error("Resource object layout/list changed");
+            const auto began=GetTickCount64();
+            auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=25&&live::read(GetCurrentProcess(),at,to,n);};
             auto get=[&](uintptr_t at,auto &v){return read(at,&v,sizeof(v));};
-            std::vector<combat::Mechanism> rows;
-            if(!combat::mechanismSnapshot(read,base,s.player,rows,2))throw std::runtime_error("Resource object layout/list changed");
             std::string text;int count=0;
             for(const auto &o:rows){
                 uintptr_t vt=0,def=0,namePtr=0;int type=-1;
@@ -107,11 +115,16 @@ struct Adapter:Host {
         }
         if(op=="enemy_players"){
             // Other players the game itself rates as enemies: the same relation function objects() uses for NPCs.
-            const auto s=world();const auto began=GetTickCount64();
-            auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=8&&live::read(GetCurrentProcess(),at,to,n);};
+            const auto s=world();std::vector<combat::Mechanism> rows;bool ok=false;
+            for(int attempt=0;attempt<3&&!ok;++attempt){
+                const auto began=GetTickCount64();
+                auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=25&&live::read(GetCurrentProcess(),at,to,n);};
+                ok=combat::mechanismSnapshot(read,base,s.player,rows);
+            }
+            if(!ok)throw std::runtime_error("Player object layout/list changed");
+            const auto began=GetTickCount64();
+            auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=25&&live::read(GetCurrentProcess(),at,to,n);};
             auto get=[&](uintptr_t at,auto &v){return read(at,&v,sizeof(v));};
-            std::vector<combat::Mechanism> rows;
-            if(!combat::mechanismSnapshot(read,base,s.player,rows))throw std::runtime_error("Player object layout/list changed");
             uintptr_t relation=0,table=0,fn=0;
             if(!get(base+live::relationGlobal,relation)||!get(relation,table)||!get(table+0x2c0,fn)||fn<base+0x1000||fn>=base+0xa00000)throw std::runtime_error("Enemy relation interface mismatch");
             using Enemy=int (*)(void*,void*,void*,int);
@@ -131,13 +144,52 @@ struct Adapter:Host {
             if(value.size()>32||sep==std::string::npos)throw std::runtime_error("Loot identity format is invalid");
             const auto a=std::from_chars(value.data(),value.data()+sep,client),b=std::from_chars(value.data()+sep+1,value.data()+value.size(),server);
             if(a.ec!=std::errc()||a.ptr!=value.data()+sep||b.ec!=std::errc()||b.ptr!=value.data()+value.size())throw std::runtime_error("Loot identity format is invalid");
-            const auto began=GetTickCount64();auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=8&&live::read(GetCurrentProcess(),at,to,n);};
-            if(!combat::lootOpenReady(read,base,s.player,s.input,client,server,op=="open_object"))throw std::runtime_error("Loot identity, distance or input interface changed");
+            bool ready=false;
+            for(int attempt=0;attempt<3&&!ready;++attempt){
+                const auto began=GetTickCount64();auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=25&&live::read(GetCurrentProcess(),at,to,n);};
+                ready=combat::lootOpenReady(read,base,s.player,s.input,client,server,op=="open_object");
+            }
+            if(!ready)throw std::runtime_error("Loot identity, distance or input interface changed");
             const auto current=world();
             if(current.scene!=s.scene||current.player!=s.player||current.input!=s.input)throw std::runtime_error("Scene changed before opening loot");
             using Open=void (*)(void*,int,bool);
             reinterpret_cast<Open>(base+combat::openLootFunction)(reinterpret_cast<void*>(s.input),client,true);
             return {Value(1)}; // Submission; the task must observe the new LootPacket window.
+        }
+        if(op=="talk_npc"){ // CGameInterface +100: direct default NPC interaction (AIC_DEFAULT_EVENT) by client ID
+            const auto s=world();int client=-2,server=-2;const auto sep=value.find(':');
+            if(value.size()>32||sep==std::string::npos)throw std::runtime_error("NPC identity format is invalid");
+            const auto a=std::from_chars(value.data(),value.data()+sep,client),b=std::from_chars(value.data()+sep+1,value.data()+value.size(),server);
+            if(a.ec!=std::errc()||a.ptr!=value.data()+sep||b.ec!=std::errc()||b.ptr!=value.data()+value.size())throw std::runtime_error("NPC identity format is invalid");
+            bool ready=false;
+            for(int attempt=0;attempt<3&&!ready;++attempt){
+                const auto began=GetTickCount64();auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=25&&live::read(GetCurrentProcess(),at,to,n);};
+                ready=combat::npcTalkReady(read,base,s.player,s.input,client,server);
+            }
+            if(!ready)throw std::runtime_error("NPC identity, distance or input interface changed");
+            const auto current=world();
+            if(current.scene!=s.scene||current.player!=s.player||current.input!=s.input)throw std::runtime_error("Scene changed before talking to NPC");
+            using Talk=void (*)(void*,int);
+            reinterpret_cast<Talk>(base+combat::talkNpcFunction)(reinterpret_cast<void*>(s.input),client);
+            return {Value(1)}; // Submission; the caller must confirm the Quest window opens.
+        }
+        if(op=="cast_skill"){ // CGameInterface +d0/+c8/+c0: native Player_UseSkill(self / target / pos[2])
+            if(!combatTask)throw std::runtime_error("This task did not declare combat settings");
+            int mode=-1,skillId=-1,client=-1,server=-1;float x=0,y=0;
+            if(value.size()>96||std::sscanf(value.c_str(),"%d:%d:%d:%d:%f:%f",&mode,&skillId,&client,&server,&x,&y)!=6||mode<0||mode>2||skillId<=0||skillId>10000000)
+                throw std::runtime_error("Skill cast format is invalid");
+            const auto s=world();bool ready=false;
+            for(int attempt=0;attempt<3&&!ready;++attempt){
+                const auto began=GetTickCount64();auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-began<=25&&live::read(GetCurrentProcess(),at,to,n);};
+                ready=combat::skillCastReady(read,base,s.player,s.input,mode,client,server,x,y);
+            }
+            if(!ready)return {Value(0)};
+            const auto current=world();
+            if(current.scene!=s.scene||current.player!=s.player||current.input!=s.input)throw std::runtime_error("Scene changed before casting skill");
+            if(mode==0){using Cast=void (*)(void*,int);reinterpret_cast<Cast>(base+combat::useSkillSelfFunction)(reinterpret_cast<void*>(s.input),skillId);}
+            else if(mode==1){using Cast=void (*)(void*,int,int);reinterpret_cast<Cast>(base+combat::useSkillTargetFunction)(reinterpret_cast<void*>(s.input),skillId,client);}
+            else{const float pt[2]={x,y};using Cast=void (*)(void*,int,const float*);reinterpret_cast<Cast>(base+combat::useSkillPosFunction)(reinterpret_cast<void*>(s.input),skillId,pt);}
+            return {Value(1)};
         }
         if(op=="position"){
             live::Snapshot s;if(!live::snapshot(GetCurrentProcess(),base,s))return {Value(false)};
@@ -168,30 +220,41 @@ struct Adapter:Host {
         throw std::runtime_error("Unknown resident host operation");
     }
     std::vector<Object> objects()override{
-        const auto s=world();const auto began=GetTickCount64();auto get=[&](uintptr_t at,auto &v){return GetTickCount64()-began<=12&&live::get(GetCurrentProcess(),at,v);};
-        uintptr_t manager=0,vt=0,head=0,root=0;uint64_t count=0;
-        if(!get(base+combat::managerGlobal,manager)||!get(manager,vt)||vt!=base+combat::managerVtable||!get(manager+0xe0,head)||!get(manager+0xe8,count)||count>512||!get(head+8,root))throw std::runtime_error("Object list bounds/layout mismatch");
-        uintptr_t pending[64]{};int top=0,seen=0;if(root!=head)pending[top++]=root;std::vector<Object> out;
-        while(top){const auto at=pending[--top];if(++seen>int(count))throw std::runtime_error("Invalid object tree");
-            struct Node{uintptr_t left,parent,right;uint8_t color,nil,pad[6];int key,pad2;uintptr_t object;}n{};
-            if(!get(at,n)||n.nil)throw std::runtime_error("Unreadable object tree");
-            for(auto child:{n.left,n.right})if(child!=head){if(!child||top>=64)throw std::runtime_error("Object traversal limit exceeded");pending[top++]=child;}
-            if(!get(n.object,vt))throw std::runtime_error("Object expired");
-            if(vt!=base+combat::npcVtable)continue;
-            Object o;o.id=n.key;float pos[3]{},hp=0;uintptr_t data=0,values=0;uint8_t removed=0;int client=-1;
-            if(!get(n.object+0x28,client)||client!=o.id||!get(n.object+0x2c,o.server)||!get(n.object+0x48,removed)||!get(n.object+0x228,data)||!get(data+8,values)||!get(values+8,hp)
-                ||!live::read(GetCurrentProcess(),n.object+0x4c,pos,sizeof(pos)))throw std::runtime_error("Object snapshot expired");
-            if(removed)continue;
-            o.x=pos[0];o.y=pos[2];o.hp=hp;
-            if(!std::isfinite(o.x)||!std::isfinite(o.y)||!std::isfinite(o.hp)||o.id<0||o.server<0||o.hp<0||o.hp>100)throw std::runtime_error("Invalid object position/health");
-            o.distance=std::hypot(o.x-s.x,o.y-s.y);
-            uintptr_t relation=0,table=0,fn=0;
-            if(!get(base+live::relationGlobal,relation)||!get(relation,table)||!get(table+0x2c0,fn)||fn<base+0x1000||fn>=base+0xa00000)throw std::runtime_error("Enemy relation interface mismatch");
-            using Enemy=int (*)(void*,void*,void*,int);
-            o.hostile=o.hp>0&&reinterpret_cast<Enemy>(fn)(reinterpret_cast<void*>(relation),reinterpret_cast<void*>(s.player),reinterpret_cast<void*>(n.object),0)!=0;out.push_back(o);
+        std::vector<Object> out;std::string lastTransient;
+        for(int attempt=0;attempt<3;++attempt){
+            out.clear();lastTransient.clear();
+            const auto s=world();const auto began=GetTickCount64();auto get=[&](uintptr_t at,auto &v){return GetTickCount64()-began<=25&&live::get(GetCurrentProcess(),at,v);};
+            uintptr_t manager=0,vt=0,head=0,root=0;uint64_t count=0;
+            if(!get(base+combat::managerGlobal,manager)||!get(manager,vt)||vt!=base+combat::managerVtable||!get(manager+0xe0,head)||!get(manager+0xe8,count)||count>2048||!get(head+8,root))throw std::runtime_error("Object list bounds/layout mismatch");
+            uintptr_t pending[128]{};int top=0,seen=0;if(root!=head)pending[top++]=root;
+            bool transient=false;
+            while(top){const auto at=pending[--top];if(++seen>int(count)){lastTransient="Invalid object tree";transient=true;break;}
+                struct Node{uintptr_t left,parent,right;uint8_t color,nil,pad[6];int key,pad2;uintptr_t object;}n{};
+                if(!get(at,n)||n.nil){lastTransient="Unreadable object tree";transient=true;break;}
+                for(auto child:{n.left,n.right})if(child!=head){if(!child||top>=128){lastTransient="Object traversal limit exceeded";transient=true;break;}pending[top++]=child;}
+                if(transient)break;
+                if(!get(n.object,vt)){lastTransient="Object expired";transient=true;break;}
+                if(vt!=base+combat::npcVtable)continue;
+                Object o;o.id=n.key;float pos[3]{},hp=0;uintptr_t data=0,values=0;uint8_t removed=0;int client=-1;
+                if(!get(n.object+0x28,client)||client!=o.id||!get(n.object+0x2c,o.server)||!get(n.object+0x48,removed)||!get(n.object+0x228,data)||!get(data+8,values)||!get(values+8,hp)
+                    ||!live::read(GetCurrentProcess(),n.object+0x4c,pos,sizeof(pos))){lastTransient="Object snapshot expired";transient=true;break;}
+                if(removed)continue;
+                o.x=pos[0];o.y=pos[2];o.hp=hp;
+                if(!std::isfinite(o.x)||!std::isfinite(o.y)||!std::isfinite(o.hp)||o.id<0||o.server<0||o.hp<0||o.hp>100)throw std::runtime_error("Invalid object position/health");
+                o.distance=std::hypot(o.x-s.x,o.y-s.y);
+                uintptr_t relation=0,table=0,fn=0;
+                if(!get(base+live::relationGlobal,relation)||!get(relation,table)||!get(table+0x2c0,fn)||fn<base+0x1000||fn>=base+0xa00000)throw std::runtime_error("Enemy relation interface mismatch");
+                using Enemy=int (*)(void*,void*,void*,int);
+                o.hostile=o.hp>0&&reinterpret_cast<Enemy>(fn)(reinterpret_cast<void*>(relation),reinterpret_cast<void*>(s.player),reinterpret_cast<void*>(n.object),0)!=0;out.push_back(o);
+            }
+            if(transient)continue;
+            uintptr_t headAgain=0,playerAgain=0;uint64_t countAgain=0;
+            if(seen!=int(count)||!get(manager+0xe0,headAgain)||headAgain!=head||!get(manager+0xe8,countAgain)||countAgain!=count||!get(manager+0x108,playerAgain)||playerAgain!=s.player){
+                lastTransient="Object list changed";continue;
+            }
+            lastTransient.clear();break;
         }
-        uintptr_t headAgain=0,playerAgain=0;uint64_t countAgain=0;
-        if(seen!=int(count)||!get(manager+0xe0,headAgain)||headAgain!=head||!get(manager+0xe8,countAgain)||countAgain!=count||!get(manager+0x108,playerAgain)||playerAgain!=s.player)throw std::runtime_error("Object list changed");
+        if(!lastTransient.empty())throw std::runtime_error(lastTransient);
         for(size_t start=0;start<out.size();start+=32){const size_t end=std::min(out.size(),start+32);std::string code="return ";
             for(size_t i=start;i<end;++i){if(i>start)code+=",";code+="(Target:GetNpcName("+std::to_string(out[i].id)+") or '')";}
             const auto names=gameText->evaluate(code,std::string(end-start,'s'),int(end-start));for(size_t i=start;i<end;++i)out[i].name=names[i-start].text;

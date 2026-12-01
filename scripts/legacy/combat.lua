@@ -35,9 +35,12 @@ local function combat_setup(scene,options)
     for name in (can_attack() and names or ""):gmatch("[^,\r\n]+") do
         name=trim(name)
         if name~="基础攻击" then
-        local idx=helper and BattleSupport.outputAllowed(helper,name) or cg(CS.CombatSkill,nil,nil,name)
+        local idx,define,actionId
+        if helper then idx,define,actionId=BattleSupport.outputAllowed(helper,name)
+        else idx,actionId=cg(CS.CombatSkill,nil,nil,name) end
         if idx<0 then error("未找到已学技能："..name) end
-        state.skills[#state.skills+1]={name=name,index=idx}
+        local isGround=helper and BattleSupport.isGroundSkill and BattleSupport.isGroundSkill(name) or false
+        state.skills[#state.skills+1]={name=name,index=idx,define=define,action_id=actionId,ground=isGround}
         end
     end
     state.x,state.y=Player_GetPos()
@@ -109,11 +112,19 @@ local function combat_step(s)
     if maintain(s) then return "recovering",count end
     local args=combat_args(s.scene,s.id,s.server,-1)
     for _,skill in ipairs(s.skills) do
-        args[4]=skill.index
-        local r=cg(CS.CombatCast,args,{s.x,s.y,s.radius},skill.name)
-        if r==1 then s.lastcast=GetTickCount();s.submitted=s.submitted+1;return "fighting",count end
-        if r==-2 then error("技能列表已变化，请重新开始任务："..skill.name) end
-        if r<0 then drop_target(s);ch("stop_motion");return "lost",count end
+        if skill.ground and skill.define and skill.define>0 and type(GetLuaValue)=="function" then
+            local can=GetLuaValue(string.format("local a=EnumAction(%d,'skill') if not a or a:GetID()==0 then return 0 end if DataPool:IsCanDoAction()~=1 and DataPool:IsCanDoAction()~=true then return 0 end if Lua_CheckActionItemCoolDown(a:GetID())~=0 then return 0 end return 1",skill.index),"n")
+            if can==1 then
+                local ok,r=pcall(ch,"cast_skill",string.format("2:%d:%d:%d:%.3f:%.3f",skill.define,s.id,s.server,x,y))
+                if ok and r==1 then s.lastcast=GetTickCount();s.submitted=s.submitted+1;return "fighting",count end
+            end
+        else
+            args[4]=skill.index
+            local r=cg(CS.CombatCast,args,{s.x,s.y,s.radius},skill.name)
+            if r==1 then s.lastcast=GetTickCount();s.submitted=s.submitted+1;return "fighting",count end
+            if r==-2 then error("技能列表已变化，请重新开始任务："..skill.name) end
+            if r<0 then drop_target(s);ch("stop_motion");return "lost",count end
+        end
     end
     if GetTickCount()-s.lastbasic>=1500 then
         args[4]=-1

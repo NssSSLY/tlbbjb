@@ -16,7 +16,8 @@ template<class Test>void layoutTests(const QString &root,Test test){
         // The 2026-11-07 build was checked by hand; every automatic answer must agree with that.
         if(h.result().toHex()=="47d9d3ead930824347e63b07d521fc3af986f9a2597c4f3f6ecfcd536f7e6d9f"){
             const std::pair<uint64_t,uint64_t> expected[]={{r.objectGlobal,0x105ba30},{r.worldGlobal,0x105ebc8},{r.inputGlobal,0x105c608},{r.relationGlobal,0x1053eb8},
-                {r.luaGlobal,0x1055970},{r.serverManagerGlobal,0x105c568},{r.positionFunction,0x6dae80},{r.moveFunction,0x224660},{r.openLootFunction,0x225170},
+                {r.luaGlobal,0x1055970},{r.serverManagerGlobal,0x105c568},{r.positionFunction,0x6dae80},{r.moveFunction,0x224660},{r.openLootFunction,0x225170},{r.talkNpcFunction,0x225080},
+                {r.useSkillSelfFunction,0x224940},{r.useSkillTargetFunction,0x224980},{r.useSkillPosFunction,0x2249c0},
                 {r.serverInfoFunction,0x635010},{r.managerVtable,0xc2f8b8},{r.npcVtable,0xc39918},{r.selfVtable,0xc37d28},{r.otherVtable,0xc3b748},
                 {r.specialVtable,0xc3f298},{r.lootVtable,0xc3fa28},{r.inputVtable,0xb27618}};
             int i=0;for(const auto &e:expected){must(e.first==e.second,"address "+std::to_string(i)+" resolved to "+std::to_string(e.first));++i;}

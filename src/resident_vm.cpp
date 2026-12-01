@@ -33,7 +33,7 @@ struct Vm::Impl {
     static void hook(lua_State *l,lua_Debug*){
         auto &s=self(l);s.instructions+=1000;s.quantum+=1000;
         if(s.instructions>10000000)luaL_error(l,"Lua exceeded 10M instructions without Sleep");
-        if(s.quantum>=25000||std::chrono::steady_clock::now()>=s.deadline){
+        if(s.quantum>=100000||std::chrono::steady_clock::now()>=s.deadline){
             if(lua_isyieldable(l))lua_yield(l,0);else luaL_error(l,"Lua execution slice exceeded");
         }
     }
@@ -42,7 +42,7 @@ struct Vm::Impl {
     static int invoke(lua_State *l,int op,bool yieldable){
         auto &s=self(l);
         if(s.closing)return luaL_error(l,"Task is closing; native calls are disabled");
-        if(yieldable&&(s.thisCalls>=8||std::chrono::steady_clock::now()>=s.deadline))return lua_yieldk(l,0,op,resumeApi);
+        if(yieldable&&(s.thisCalls>=16||std::chrono::steady_clock::now()>=s.deadline))return lua_yieldk(l,0,op,resumeApi);
         luaL_checkstack(l,64,"Resident return stack");
         ++s.thisCalls;++s.nativeCalls;
         try {
@@ -129,7 +129,7 @@ void Vm::step(uint64_t active){
     auto &s=*p_;if(s.state!=Running&&s.state!=Sleeping)return;
     if(s.hasTime&&active<s.last){s.failure="Resident clock moved backwards";s.state=Failed;return;}s.hasTime=true;s.now=s.last=active;
     if(s.state==Sleeping&&active<s.wake)return;
-    s.state=Running;s.thisCalls=0;s.quantum=0;s.deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(2);
+    s.state=Running;s.thisCalls=0;s.quantum=0;s.deadline=std::chrono::steady_clock::now()+std::chrono::milliseconds(10);
     lua_sethook(s.co,Impl::hook,LUA_MASKCOUNT,1000);int n=0;const int result=lua_resume(s.co,nullptr,0,&n);
     if(result==LUA_OK){s.state=Completed;s.close();}
     else if(result!=LUA_YIELD){const auto why=lua_tostring(s.co,-1);s.failure=why?why:"Resident Lua error";s.state=Failed;s.close();}

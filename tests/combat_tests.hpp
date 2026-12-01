@@ -35,9 +35,35 @@ template<class Test>void combatTests(const QString &root,const QString &temporar
         put(0x51108,float(0));must(combat::scan(read,hostile,base,10,101,64,64,45,out)&&out.status==2,"Observed death not returned");
         must(combat::scan(read,hostile,base,10,999,64,64,45,out)&&out.status==3,"Reused client id counted as death");
         put(0x51108,float(1));must(combat::scan(read,hostile,base,-1,-1,500,500,3,out)&&out.target.client==-1,"Out-of-range NPC selected");
-        put(manager+0xe8,uint64_t(513));must(!combat::scan(read,hostile,base,-1,-1,64,64,45,out),"Unbounded scene accepted");
+        put(manager+0xe8,uint64_t(2049));must(!combat::scan(read,hostile,base,-1,-1,64,64,45,out),"Unbounded scene accepted");
         put(manager+0xe8,uint64_t(3));put(one,one);must(!combat::scan(read,hostile,base,-1,-1,64,64,45,out),"Cyclic tree accepted");put(one,two);
         put(0x51108,std::numeric_limits<float>::quiet_NaN());must(!combat::scan(read,hostile,base,-1,-1,64,64,45,out),"Invalid health accepted as empty room");
+        // Crowded scene (>512 objects) must succeed within the 2048 bound.
+        {
+            QMap<uintptr_t,QByteArray> big;
+            auto badd=[&](uintptr_t at,int n){big.insert(at,QByteArray(n,0));};
+            auto bput=[&](uintptr_t at,auto v){auto it=big.upperBound(at);--it;std::memcpy(it->data()+(at-it.key()),&v,sizeof(v));};
+            auto bread=[&](uintptr_t at,void *to,size_t n){auto it=big.upperBound(at);if(it==big.begin())return false;--it;const auto idx=at-it.key();if(idx+n>size_t(it->size()))return false;std::memcpy(to,it->constData()+idx,n);return true;};
+            const int N=600;
+            badd(base+combat::managerGlobal,8);badd(manager,512);badd(head,48);badd(0x70000,0x300);badd(0x71000,32);badd(0x71100,32);
+            bput(base+combat::managerGlobal,manager);bput(manager,base+combat::managerVtable);bput(manager+0x108,uintptr_t(0x70000));
+            bput(manager+0xe0,head);bput(manager+0xe8,uint64_t(N));
+            bput(0x70000,base+0x100);bput(0x70000+0x228,uintptr_t(0x71000));bput(0x71008,uintptr_t(0x71100));bput(0x71108,1.0f);
+            badd(0x80000,N*48);badd(0x100000,0x300);badd(0x101000,32);badd(0x101100,32);
+            bput(0x100000,base+combat::npcVtable);bput(0x100000+0x28,0);bput(0x100000+0x2c,500);bput(0x100000+0x4c,65.f);bput(0x100000+0x54,64.f);
+            bput(0x100000+0x228,uintptr_t(0x101000));bput(0x101008,uintptr_t(0x101100));bput(0x101108,1.0f);
+            badd(0x110000,0x300);bput(0x110000,base+0x200);
+            auto build=[&](auto &&self,int lo,int hi)->uintptr_t{
+                if(lo>hi)return head;
+                int mid=(lo+hi)/2;uintptr_t at=0x80000+uintptr_t(mid)*48;
+                uintptr_t l=self(self,lo,mid-1),r=self(self,mid+1,hi);
+                bput(at,l);bput(at+8,head);bput(at+16,r);bput(at+32,mid);bput(at+40,uintptr_t(mid==0?0x100000:0x110000));
+                return at;
+            };
+            bput(head+8,build(build,0,N-1));
+            combat::Scan bigOut;
+            must(combat::scan(bread,[](uintptr_t,uintptr_t o){return o==0x100000?1:0;},base,-1,-1,64,64,45,bigOut)&&bigOut.target.client==0&&bigOut.enemies==1,"600-object scene rejected");
+        }
     });
     test("combat_config_and_ipc_bounds",[&]{
         auto c=combatTestConfig();QString error;must(validateLegacyConfig(c,error),"Valid combat config rejected");

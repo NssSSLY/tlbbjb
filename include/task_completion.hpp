@@ -21,7 +21,7 @@ struct FinishFacts{
     int kills=0;int killGoal=1;bool boss=false;bool leftScene=false;
 };
 inline Judgement judge(const FinishFacts &f){
-    if(!f.contract.isEmpty())return verified(f.receipt)?Judgement{true,true,{}}:Judgement{false,false,"Lua 已退出，但任务完成条件未核验，未进入下一项"};
+    if(!f.contract.isEmpty())return verified(f.receipt)?Judgement{true,true,{}}:Judgement{false,false,"Lua 已退出，但任务完成条件未核验"};
     if(f.chess)return f.boss&&f.leftScene?Judgement{true,true,{}}:Judgement{false,false,"棋局首领死亡或离场未确认，未报告通关"};
     if(f.killTask)return f.kills>=f.killGoal?Judgement{true,true,{}}:Judgement{false,false,QString("确认击杀 %1/%2，刷怪目标未完成").arg(f.kills).arg(f.killGoal)};
     return {true,verified(f.receipt),{}};

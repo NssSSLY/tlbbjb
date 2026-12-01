@@ -80,7 +80,8 @@ inline bool load(const wchar_t *path, Image &out, std::string &error) {
 
 struct Result {
     uint64_t objectGlobal = 0, worldGlobal = 0, inputGlobal = 0, relationGlobal = 0, luaGlobal = 0, serverManagerGlobal = 0;
-    uint64_t positionFunction = 0, moveFunction = 0, openLootFunction = 0, serverInfoFunction = 0;
+    uint64_t positionFunction = 0, moveFunction = 0, openLootFunction = 0, talkNpcFunction = 0, serverInfoFunction = 0;
+    uint64_t useSkillSelfFunction = 0, useSkillTargetFunction = 0, useSkillPosFunction = 0;
     uint64_t managerVtable = 0, npcVtable = 0, selfVtable = 0, otherVtable = 0, specialVtable = 0, lootVtable = 0, inputVtable = 0;
 };
 
@@ -165,16 +166,55 @@ inline bool resolve(const Image &img, Result &r, std::string &error) {
         *c.slot = vtableOf(img, c.name);
         if (!*c.slot) { error = std::string("class ") + c.name + " not found"; return false; }
     }
-    // Moving and opening a parcel are the game interface's own slots.
-    uint64_t move = 0, loot = 0;
-    if (!img.get(r.inputVtable + 0xa8, move) || !img.get(r.inputVtable + 0x110, loot) || move <= img.imageBase || loot <= img.imageBase) {
+    // Moving, talking to an NPC, and opening a parcel are the game interface's own slots.
+    uint64_t move = 0, talk = 0, loot = 0;
+    if (!img.get(r.inputVtable + 0xa8, move) || !img.get(r.inputVtable + 0x100, talk) || !img.get(r.inputVtable + 0x110, loot) ||
+        move <= img.imageBase || talk <= img.imageBase || loot <= img.imageBase) {
         error = "game interface slots unreadable"; return false;
     }
     r.moveFunction = move - img.imageBase;
+    r.talkNpcFunction = talk - img.imageBase;
     r.openLootFunction = loot - img.imageBase;
     static const unsigned char moveHead[] = {0x41, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xe9};
     const auto *m = img.at(r.moveFunction, sizeof(moveHead));
     if (!m || std::memcmp(m, moveHead, sizeof(moveHead))) { error = "move function changed shape"; return false; }
+    static const unsigned char talkHead[] = {0x4c, 0x8b, 0xdc, 0x48, 0x81, 0xec, 0x08, 0x01, 0x00, 0x00};
+    static const unsigned char talkCmd[] = {0xb8, 0x1e, 0x00, 0x00, 0x00};
+    const auto *tk = img.at(r.talkNpcFunction, 160);
+    bool talkMatch = tk && !std::memcmp(tk, talkHead, sizeof(talkHead));
+    if (talkMatch) {
+        talkMatch = false;
+        for (size_t i = sizeof(talkHead); i + sizeof(talkCmd) <= 160; ++i)
+            if (!std::memcmp(tk + i, talkCmd, sizeof(talkCmd))) { talkMatch = true; break; }
+    }
+    if (!talkMatch) { error = "talk npc function changed shape"; return false; }
+    // Native skill overloads: CGameInterface +d0 (self), +c8 (target), +c0 (ground pos[2]).
+    // All three thunks open with `sub rsp, 0x48` and forward via `call rel32` to the same core Player_UseSkill.
+    uint64_t skSelf = 0, skTarget = 0, skPos = 0;
+    if (!img.get(r.inputVtable + 0xd0, skSelf) || !img.get(r.inputVtable + 0xc8, skTarget) || !img.get(r.inputVtable + 0xc0, skPos) ||
+        skSelf <= img.imageBase || skTarget <= img.imageBase || skPos <= img.imageBase) {
+        error = "skill interface slots unreadable"; return false;
+    }
+    r.useSkillSelfFunction = skSelf - img.imageBase;
+    r.useSkillTargetFunction = skTarget - img.imageBase;
+    r.useSkillPosFunction = skPos - img.imageBase;
+    auto skillThunkTarget = [&](uint64_t rva) -> uint64_t {
+        static const unsigned char head[] = {0x48, 0x83, 0xec, 0x48};
+        const auto *p = img.at(rva, 80);
+        if (!p || std::memcmp(p, head, sizeof(head))) return 0;
+        for (size_t i = 24; i + 10 <= 80; ++i) {
+            if (p[i] == 0xe8 && p[i + 5] == 0x48 && p[i + 6] == 0x83 && p[i + 7] == 0xc4 && p[i + 8] == 0x48 && p[i + 9] == 0xc3) {
+                int32_t rel = 0;
+                std::memcpy(&rel, p + i + 1, 4);
+                return rva + i + 5 + int64_t(rel);
+            }
+        }
+        return 0;
+    };
+    const uint64_t coreSelf = skillThunkTarget(r.useSkillSelfFunction);
+    const uint64_t coreTarget = skillThunkTarget(r.useSkillTargetFunction);
+    const uint64_t corePos = skillThunkTarget(r.useSkillPosFunction);
+    if (!coreSelf || coreSelf != coreTarget || coreSelf != corePos) { error = "skill interface thunks changed shape"; return false; }
     // Server entry: the current-server getter calls it as (manager, area, server).
     static const unsigned char call[] = {0x44, 0x8b, 0x43, 0x64, 0x41, 0x8b, 0xd1, 0x48, 0x8b, 0xcb, 0xe8};
     unsigned calls = 0;
@@ -210,7 +250,8 @@ inline void apply(const Result &r) {
     combat::managerGlobal = r.objectGlobal; combat::managerVtable = r.managerVtable; combat::npcVtable = r.npcVtable;
     combat::selfVtable = r.selfVtable; combat::otherVtable = r.otherVtable; combat::specialVtable = r.specialVtable;
     combat::lootVtable = r.lootVtable; combat::inputGlobal = r.inputGlobal; combat::inputVtable = r.inputVtable;
-    combat::openLootFunction = r.openLootFunction;
+    combat::openLootFunction = r.openLootFunction; combat::talkNpcFunction = r.talkNpcFunction;
+    combat::useSkillSelfFunction = r.useSkillSelfFunction; combat::useSkillTargetFunction = r.useSkillTargetFunction; combat::useSkillPosFunction = r.useSkillPosFunction;
     live::resolved = true;
 }
 

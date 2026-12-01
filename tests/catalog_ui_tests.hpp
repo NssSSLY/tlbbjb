@@ -1,5 +1,7 @@
 #pragma once
 #include "session_panel.hpp"
+#include "flow_runner.hpp"
+#include <QTabWidget>
 #include <QComboBox>
 #include <QCheckBox>
 #include <QDoubleSpinBox>
@@ -40,6 +42,51 @@ static int runCatalogUiTests() {
     int sign=-1;
     for(int i=0;i<library->rowCount();++i)if(library->item(i,0)->data(Qt::UserRole).toString()=="daily_sign")sign=i;
     if(!check(sign>=0,"daily sign present"))return 1;
+    auto *plans=panel.findChild<QTabWidget*>("planLists");
+    auto *dayBreak=panel.findChild<QPushButton*>("insertPlanDayBreak");
+    if(!check(plans&&dayBreak,"plan workspace"))return 1;
+    auto appendSign=[&]{QMetaObject::invokeMethod(library,"cellDoubleClicked",Qt::DirectConnection,Q_ARG(int,sign),Q_ARG(int,0));};
+    appendSign();
+    dayBreak->click();
+    appendSign();
+    plans->setCurrentIndex(1);
+    appendSign();
+    plans->setCurrentIndex(0);
+    const auto profile=panel.profile();
+    const auto rows=profile.value("queue").toArray();
+    if(!check(rows.size()==3&&rows[1].toObject().value("task")==tlbb::FlowRunner::dayBreakTask
+              &&profile.value("scheduled").toArray().size()==1,"plan insertion and tab destination"))return 1;
+    tlbb::FlowRunner runner;
+    QString error;
+    auto now=QDateTime(QDate(2026,11,28),QTime(12,0));
+    if(!check(runner.start({{"queue",rows},{"scheduled",QJsonArray{}},{"flow",QJsonObject{}}},error),"start mixed plan"))return 1;
+    if(!check(runner.poll(now).value("node_id")==rows[0].toObject().value("node_id"),"first task"))return 1;
+    runner.finish(true,{},now.date());
+    if(!check(runner.poll(now).isEmpty()&&runner.active()&&!runner.busy()&&runner.poll(now.addSecs(30)).isEmpty(),"day break stays local"))return 1;
+    if(!check(runner.poll(now.addDays(1)).value("node_id")==rows[2].toObject().value("node_id"),"resume after marker"))return 1;
+    auto *keepGoing=panel.findChild<QCheckBox*>("flow_continue_on_failure");
+    if(!check(keepGoing&&keepGoing->isChecked(),"existing plans default to continuing"))return 1;
+    keepGoing->setChecked(false);
+    if(!check(panel.profile().value("flow").toObject().value("continue_on_failure")==QJsonValue(false),"use task failure policies on request"))return 1;
+    keepGoing->setChecked(true);
+
+    auto first=rows[0].toObject();
+    first.insert("params",QJsonObject{{"failure","停止队列"}});
+    auto timed=profile.value("scheduled").toArray().first().toObject();
+    // Fail the timed task, then leave the first regular task unverified. Neither prevents
+    // the next item, and the claimed time window must not dispatch again.
+    runner.stop();
+    const auto options=panel.profile().value("flow").toObject();
+    const QJsonObject plan{{"queue",QJsonArray{first,rows[2]}},{"scheduled",QJsonArray{timed}},{"flow",options}};
+    if(!check(runner.start(plan,error),"start continuing plan"))return 1;
+    if(!check(runner.poll(now).value("node_id")==timed.value("node_id"),"claim scheduled task"))return 1;
+    runner.finish(false,"blocked",now.date());
+    if(!check(runner.poll(now).value("node_id")==first.value("node_id"),"blocked schedule releases queue"))return 1;
+    runner.finish(false,"unverified",now.date());
+    if(!check(runner.states().value(first.value("node_id").toString())==QJsonValue("未核验")&&
+              runner.poll(now).value("node_id")==rows[2].toObject().value("node_id"),"unverified regular task advances"))return 1;
+    runner.finish(false,"failed",now.date(),true);
+    if(!check(runner.paused()&&runner.active()&&runner.poll(now).isEmpty(),"uncertain executor state pauses plan"))return 1;
     int changes=0;panel.favoritesChanged=[&]{++changes;};
     library->selectRow(sign);add->click();
     if(!check(favorites->count()==1&&changes==1,"add favorite"))return 1;
@@ -162,6 +209,8 @@ static int runCatalogUiTests() {
     const auto preview=qEnvironmentVariable("TLBB_UI_PREVIEW_DIR");
     if(!preview.isEmpty()){
         panel.resize(1120,710);panel.setAttribute(Qt::WA_DontShowOnScreen,true);panel.show();
+        panel.selectTab("计划");QCoreApplication::processEvents();
+        if(!check(panel.grab().save(QDir(preview).filePath("ui-plan.png")),"plan preview"))return 1;
         for(const auto &id:QStringList{"yanzi","tlzz_manor_fish","tlzz_gulanyu"}){
             panel.selectTask(id);QCoreApplication::sendPostedEvents(nullptr,QEvent::DeferredDelete);QCoreApplication::processEvents();
             if(!check(panel.grab().save(QDir(preview).filePath("ui-"+id+".png")),"ui preview"))return 1;

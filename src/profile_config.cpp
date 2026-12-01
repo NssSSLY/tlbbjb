@@ -33,7 +33,7 @@ QJsonObject migrateTaskProfile(QJsonObject profile) {
     if(profile.value("panel_schema").toInt()<5){profile.insert("tab",0);profile.insert("parameter_task","plant");}
     profile.insert("panel_schema",5);
     auto flow=profile.value("flow").toObject();
-    const QJsonObject defaults{{"loop",false},{"loop_limit",1},{"monitor_scheduled",true},{"daily_scheduled",true},{"delete_completed",false}};
+    const QJsonObject defaults{{"loop",false},{"loop_limit",1},{"next_day",false},{"continue_on_failure",true},{"monitor_scheduled",true},{"daily_scheduled",true},{"delete_completed",false}};
     for(auto i=defaults.begin();i!=defaults.end();++i)if(!flow.contains(i.key()))flow.insert(i.key(),i.value());
     profile.insert("flow",flow);
     auto bag=profile.value("bag").toObject();bag.insert("destroy_enabled",false);bag.insert("preview_valid",false);profile.insert("bag",bag);

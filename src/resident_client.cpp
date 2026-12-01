@@ -46,9 +46,9 @@ static bool genericRuleChunks(const QString &directory,const QJsonObject &entry,
     return true;
 }
 struct ResidentChannel::Impl {
-    ProcessBinding binding;HMODULE library=nullptr;HOOKPROC hook=nullptr;HWND window=nullptr;DWORD thread=0;
+    ProcessBinding binding;HMODULE library=nullptr;HOOKPROC hook=nullptr;HHOOK persistentHook=nullptr;UINT messageId=0;HWND window=nullptr;DWORD thread=0;
     HANDLE mapping=nullptr;resident::Packet *packet=nullptr;uint64_t nonce=0,session=0;bool started=false,inFlight=false;
-    ~Impl(){if(packet)UnmapViewOfFile(packet);if(mapping)CloseHandle(mapping);if(library)FreeLibrary(library);}
+    ~Impl(){if(persistentHook)UnhookWindowsHookEx(persistentHook);if(packet)UnmapViewOfFile(packet);if(mapping)CloseHandle(mapping);if(library)FreeLibrary(library);}
 };
 ResidentChannel::ResidentChannel():p_(std::make_unique<Impl>()){}
 ResidentChannel::~ResidentChannel(){if(p_->started&&p_->binding.alive()){QJsonObject s;QString e;command(resident::Stop,s,e);}}
@@ -69,7 +69,11 @@ bool ResidentChannel::open(quint32 pid,const QString &created,const QString &roo
     if(!p.mapping||GetLastError()==ERROR_ALREADY_EXISTS){error="Cannot allocate resident control channel";return false;}
     p.packet=static_cast<resident::Packet*>(MapViewOfFile(p.mapping,FILE_MAP_READ|FILE_MAP_WRITE,0,0,sizeof(resident::Packet)));
     if(!p.packet){error="Cannot map resident control channel";return false;}
-    new(p.packet)resident::Packet();error.clear();return true;
+    new(p.packet)resident::Packet();
+    p.messageId=RegisterWindowMessageW(resident::messageName);
+    p.persistentHook=p.messageId?SetWindowsHookExW(WH_GETMESSAGE,p.hook,p.library,p.thread):nullptr;
+    if(!p.persistentHook){error="Cannot install persistent resident hook on game thread";return false;}
+    error.clear();return true;
 }
 bool ResidentChannel::exchange(resident::Command command,QJsonObject &state,QString &error){
     auto &p=*p_;state={};if(!p.packet||!p.binding.alive()){error="Game exited or resident channel unavailable";return false;}
@@ -78,10 +82,9 @@ bool ResidentChannel::exchange(resident::Command command,QJsonObject &state,QStr
     auto &packet=*p.packet;packet.command=command;packet.targetPid=owner;packet.ownerPid=GetCurrentProcessId();packet.targetThread=p.thread;
     packet.created=p.binding.info().created.toULongLong();packet.nonce=p.nonce;packet.session=p.session;packet.expires=GetTickCount64()+2500;
     packet.error[0]=packet.log[0]=0;p.inFlight=true;InterlockedExchange(&packet.status,0);
-    const auto h=SetWindowsHookExW(WH_GETMESSAGE,p.hook,p.library,p.thread);const auto message=RegisterWindowMessageW(resident::messageName);
-    const bool posted=h&&message&&PostMessageW(p.window,message,owner,LPARAM(p.nonce));QElapsedTimer timer;timer.start();
+    if(!p.persistentHook&&p.messageId)p.persistentHook=SetWindowsHookExW(WH_GETMESSAGE,p.hook,p.library,p.thread);
+    const bool posted=p.persistentHook&&p.messageId&&PostMessageW(p.window,p.messageId,owner,LPARAM(p.nonce));QElapsedTimer timer;timer.start();
     while(posted&&packet.status<2&&timer.elapsed()<3000&&p.binding.alive())Sleep(1);
-    if(h)UnhookWindowsHookEx(h);
     const bool ok=packet.status==2&&packet.executedThread==p.thread;
     if(!ok){InterlockedCompareExchange(&packet.status,4,0);error=packet.error[0]?QString::fromUtf8(packet.error):"Resident request result is uncertain; it will not be replayed";return false;}
     state={{"state",int(packet.state)},{"lua_bytes",double(packet.luaBytes)},{"calls",double(packet.nativeCalls)},{"raw_calls",double(packet.rawCalls)},
@@ -130,8 +133,8 @@ QByteArray prepareResidentScript(const QString &directory,const QString &entry,c
     source+=read(directory+"/resident.lua")+'\n';if(!error.isEmpty())return {};
     const std::pair<const char*,const char*> aliases[]={{"等待","__cn_wait"},{"等待到指定时间","__cn_wait_until"},{"等待队伍人数","__cn_wait_team"},
         {"输入屏幕文本","__cn_screen_text"},{"音乐报警","__cn_music_alarm"},{"闪烁窗口","__cn_flash_window"},{"跨图寻路","__cn_cross_map"},
-        {"执行脚本","__cn_run_script"},{"下坐骑","__cn_unsupported"},{"使用物品","__cn_unsupported"},{"组队跟随","__cn_unsupported"},
-        {"取消跟随","__cn_unsupported"},{"创建队伍","__cn_unsupported"},{"解散队伍","__cn_unsupported"},{"申请进组","__cn_unsupported"}};
+        {"执行脚本","__cn_run_script"},{"下坐骑","__cn_dismount"},{"使用物品","__cn_use_item"},{"组队跟随","__cn_team_follow"},
+        {"取消跟随","__cn_cancel_follow"},{"创建队伍","__cn_create_team"},{"解散队伍","__cn_leave_team"},{"申请进组","__cn_apply_team"}};
     // Renamed spelling for translated scripts; the real name for original-source copies (_ENV["等待"]).
     for(const auto &a:aliases)source+=LegacyRunner::mangle(a.first)+'='+a.second+"\n_ENV["+quoteLua(QString::fromUtf8(a.first))+"]="+a.second+'\n';
     // Every task's payload carries its modules, so a dungeon's own flow travels only with the tasks that load it.

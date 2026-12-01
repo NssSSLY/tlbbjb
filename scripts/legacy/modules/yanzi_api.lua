@@ -82,7 +82,7 @@ function YanziApi.new()
         local origin=assert(api.world());local began=api.now();local attempted={};local requests=0
         local function snapshot()
             local scene,count,text=CombatRuntime.host('loot_snapshot')
-            assert(scene==origin.scene and assert(api.world()).scene==scene and integer(count,0,512) and type(text)=='string','包裹快照或场景无效')
+            assert(scene==origin.scene and assert(api.world()).scene==scene and integer(count,0,2048) and type(text)=='string','包裹快照或场景无效')
             local result,seen={},{}
             for line in text:gmatch('[^\n]+') do
                 local kind,id,server,x,y=line:match('^(%d+)\t(%d+)\t(-?%d+)\t([^\t]+)\t([^\t]+)$')

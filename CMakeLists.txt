@@ -1,5 +1,12 @@
 cmake_minimum_required(VERSION 3.20)
-project(TLBBClient VERSION 0.15.0 LANGUAGES C CXX)
+set(tlbb_version_file "${CMAKE_CURRENT_SOURCE_DIR}/VERSION")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${tlbb_version_file}")
+file(READ "${tlbb_version_file}" tlbb_version)
+string(STRIP "${tlbb_version}" tlbb_version)
+if(NOT tlbb_version MATCHES "^[0-9]+[.][0-9]+[.][0-9]+$")
+  message(FATAL_ERROR "VERSION must contain major.minor.patch")
+endif()
+project(TLBBClient VERSION "${tlbb_version}" LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -31,7 +38,7 @@ qt_add_executable(TLBB WIN32 src/main.cpp src/core.cpp src/worker.cpp src/launch
 target_sources(TLBB PRIVATE src/gameplay_client.cpp src/legacy_runner.cpp src/resident_client.cpp)
 add_dependencies(TLBB TLBBEngine)
 target_include_directories(TLBB PRIVATE include)
-target_compile_definitions(TLBB PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+target_compile_definitions(TLBB PRIVATE TLBB_APP_VERSION="${PROJECT_VERSION}" WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
 target_compile_options(TLBB PRIVATE -Wall -Wextra -Wpedantic)
 target_link_libraries(TLBB PRIVATE tlbb_resident_vm Qt6::Core Qt6::Gui Qt6::Widgets user32 psapi shell32 crypt32)
 # Packaged releases: the same app as a DLL behind a Qt-free launcher. Only tools/build-client.ps1 turns this on, so the development build compiles once.
@@ -42,7 +49,7 @@ if(TLBB_PACKAGED)
   add_library(TLBBApp SHARED ${tlbb_app_sources})
   set_target_properties(TLBBApp PROPERTIES PREFIX "")
   target_include_directories(TLBBApp PRIVATE include)
-  target_compile_definitions(TLBBApp PRIVATE TLBB_APP_DLL WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
+  target_compile_definitions(TLBBApp PRIVATE TLBB_APP_VERSION="${PROJECT_VERSION}" TLBB_APP_DLL WIN32_LEAN_AND_MEAN NOMINMAX UNICODE _UNICODE)
   target_compile_options(TLBBApp PRIVATE -Wall -Wextra -Wpedantic)
   target_link_libraries(TLBBApp PRIVATE tlbb_resident_vm Qt6::Core Qt6::Gui Qt6::Widgets user32 psapi shell32 crypt32)
   add_executable(TLBBLauncher WIN32 src/launcher_stub.cpp)
@@ -50,6 +57,26 @@ if(TLBB_PACKAGED)
   target_compile_definitions(TLBBLauncher PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
   target_link_options(TLBBLauncher PRIVATE -static -static-libgcc -static-libstdc++ -municode)
   target_link_libraries(TLBBLauncher PRIVATE shell32 user32)
+else()
+  # A development executable should also start when opened from Explorer.
+  get_filename_component(tlbb_mingw_bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
+  set(tlbb_dev_dir "$<TARGET_FILE_DIR:TLBB>")
+  add_custom_target(TLBBDevRuntime
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${tlbb_dev_dir}/platforms" "${tlbb_dev_dir}/styles"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "$<TARGET_FILE:Qt6::Core>" "$<TARGET_FILE:Qt6::Gui>" "$<TARGET_FILE:Qt6::Widgets>"
+      "${tlbb_mingw_bin}/libgcc_s_seh-1.dll"
+      "${tlbb_mingw_bin}/libstdc++-6.dll"
+      "${tlbb_mingw_bin}/libwinpthread-1.dll"
+      "${tlbb_dev_dir}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "$<TARGET_FILE:Qt6::QWindowsIntegrationPlugin>" "$<TARGET_FILE:Qt6::QOffscreenIntegrationPlugin>"
+      "${tlbb_dev_dir}/platforms"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      "$<TARGET_FILE:Qt6::QModernWindowsStylePlugin>" "${tlbb_dev_dir}/styles"
+    COMMENT "Copying runtime DLLs beside the development executable"
+    VERBATIM)
+  add_dependencies(TLBB TLBBDevRuntime)
 endif()
 add_executable(TLBBFixture WIN32 tests/window_fixture.cpp)
 target_compile_definitions(TLBBFixture PRIVATE UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)

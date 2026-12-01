@@ -57,10 +57,12 @@ helpers.meIsTeamHaveMenpai=[[local function meIsTeamHaveMenpai(id) local n=DataP
         if school==id then return i end end
     return -1 end]]
 -- daguai checks pet happiness every cycle with the configured GUID; 0/-1 means no pet is configured, so
--- there is nothing to feed. A real GUID would need the reference program's GUID encoding, not mapped yet.
+-- there is nothing to feed. For a real GUID, scan Pet:IsPresent(0..9) matching high*2^32+low.
 for _,name in ipairs({'mePetGetHappy','mePetCheckHappy'}) do
-    helpers[name]='local function '..name..'(guid) if guid==0 or guid==-1 then return 100,-1 end '
-        ..'error("原程序游戏内辅助函数未接入：'..name..'（已配置珍兽 GUID）") end'
+    helpers[name]='local function '..name..'(guid) if guid==nil or guid==0 or guid==-1 then return 100,-1 end '
+        ..'for i=0,9 do local p=Pet:IsPresent(i) if p==1 or p==true then local h,l=Pet:GetGUID(i) '
+        ..'if type(h)=="number" and type(l)=="number" and (h*4294967296+l==guid or l==guid) then return Pet:GetHappy(i) or 100,i end end end '
+        ..'return 100,-1 end'
 end
 -- pet.lua Pet:Relax: recall the pet that is out, through the game's own 珍兽休息 action (the same
 -- route DungeonPetGuard uses). Returns true when the recall was issued, false when nothing could be done.
@@ -73,7 +75,9 @@ helpers.mePetRelax=[[local function mePetRelax()
     local previous=b:GetActionItem() b:SetActionItem(id)
     local ok=pcall(b.DoAction,b) b:SetActionItem(previous)
     return ok end]]
-for _,name in ipairs({'meIsNeedCheckMibao','meIsUnlockMibao','meUnLockMibao','meIsMissionOutline'}) do
+helpers.meIsNeedCheckMibao=[[local meIsNeedCheckMibao=meIsNeedCheckMibao or function()
+    local e=Pswprotect_BackGround_Env if type(e)=='table' and e.this and e.this:IsVisible() then return 1 end return 0 end]]
+for _,name in ipairs({'meIsUnlockMibao','meUnLockMibao','meIsMissionOutline'}) do
     helpers[name]='local '..name..'='..name..' or function() error("原生接口未接入：'..name..'") end'
 end
 local observedScene,sceneSince
@@ -150,7 +154,34 @@ local function whole(v,low,high) return type(v)=="number" and v==math.floor(v) a
 -- EnumMemberInfo(1): the game's team records, plus positions of members in this scene from the native player
 -- snapshot. id is the server ID (what Player:GetTID returns here); client_id/server_id identify the object.
 function EnumMemberInfo(kind)
-    if kind==2 then error("团队（多队）成员读取尚未接入：EnumMemberInfo(2)",0) end
+    if kind==2 then
+        local count,text=rawLua([[-- generic:raid-members
+            if not Player:IsInRaid() then return 0,'' end
+            local rows='' local n=0
+            for i=0,4 do for j=0,5 do
+                local name,school,level,dead,offline=Raid:GetMemberInfoByIdx(i,j)
+                if type(level)=='number' and level>0 and type(name)=='string' and name~='' then
+                    local inside=Raid:IsMemberInSceneByIdx(i,j)
+                    inside=(inside==1 or inside==true) and 1 or 0
+                    dead=(dead==1 or dead==true) and 1 or 0
+                    offline=(offline==1 or offline==true) and 1 or 0
+                    rows=rows..string.format('%d\t%d\t%s\t%d\t%d\t%d\t%d\t%d\n',i,j,name,school or -1,level,inside,dead,offline)
+                    n=n+1
+                end
+            end end
+            return n,rows]],"ns")
+        assert(whole(count,0,30) and type(text)=="string","团队成员不可读")
+        local scene=GetSceneID();local members={}
+        for squad,slot,name,school,level,inside,dead,offline in text:gmatch("(%d+)\t(%d+)\t([^\t]+)\t(%-?%d+)\t(%d+)\t([01])\t([01])\t([01])\n") do
+            local here=inside=="1"
+            members[#members+1]={teamIndex=tonumber(squad)*6+tonumber(slot),squad=tonumber(squad),slot=tonumber(slot),
+                name=name,guid=0,id=-1,server_id=-1,client_id=-1,menpai=tonumber(school) or -1,level=tonumber(level) or 0,
+                leader=(tonumber(squad)==0 and tonumber(slot)==0) and 1 or 0,inScene=here,dead=dead=="1",offline=offline=="1",
+                sceneID=here and scene or -1,mapID=-1,hpcur=-1,hpmax=0,hp=-1,x=0,y=0,dst=9999}
+        end
+        assert(#members==count,"团队成员数量不一致")
+        return members
+    end
     assert(kind==nil or kind==1,"EnumMemberInfo 参数无效："..tostring(kind))
     local count,text=rawLua([[-- generic:team-members
         local n=DataPool:GetTeamMemberCount()
@@ -214,7 +245,7 @@ end
 -- 711002 ripe crop), which the original planting script compares directly.
 function __resourceObjects()
     local scene,count,rows=CombatRuntime.host("resource_objects")
-    assert(scene==GetSceneID() and whole(count,0,512) and type(rows)=="string","矿地对象快照不可读")
+    assert(scene==GetSceneID() and whole(count,0,2048) and type(rows)=="string","矿地对象快照不可读")
     local own=playerlib.CGetPos();local out={}
     for client,server,x,y,kind,name in rows:gmatch("(%-?%d+)\t(%-?%d+)\t([^\t]+)\t([^\t]+)\t(%-?%d+)\t([^\n]*)\n") do
         client,server,x,y,kind=tonumber(client),tonumber(server),tonumber(x),tonumber(y),tonumber(kind)
@@ -228,7 +259,7 @@ end
 -- roster's name/HP/school, others the game's name for that object. MP is not readable and says so.
 function __playerObjects()
     local scene,count,rows=CombatRuntime.host("mechanism_snapshot")
-    assert(scene==GetSceneID() and whole(count,0,512) and type(rows)=="string","玩家对象快照不可读")
+    assert(scene==GetSceneID() and whole(count,0,2048) and type(rows)=="string","玩家对象快照不可读")
     local own=playerlib.CGetPos();local team={}
     for _,m in ipairs(EnumMemberInfo(1)) do team[m.server_id]=m end
     local out,unnamed={},{}

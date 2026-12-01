@@ -92,12 +92,17 @@ local function action(i,p)
     assert(type(name)=="string" and #name<=192,"技能名称无效")
     return {index=i,pet=p,id=id,define=define,name=name,enabled=enabled==1 or enabled==true,cooldown=cd}
 end
--- 指定地点、换位、复活和持续引导需要各自的专用执行器，不用普通目标动作代替。
-local special={['八阵图']=true,['诛仙阵']=true,['定海神针']=true,['桃花阵']=true,
-    ['江行初雪']=true,['如封似闭']=true,['呆若木鸡']=true,['起死回生']=true,
+-- 地面坐标技能已接入原生 CGameInterface::Player_UseSkill(skillId, pos[2])，允许作为输出技能使用，
+-- 但禁止配置为治疗/增益技能；复活技能需由专用复活流程触发，不混入常规输出/治疗循环。
+local groundSkills={['八阵图']=true,['诛仙阵']=true,['定海神针']=true,['桃花阵']=true,
     ['冰天雪地']=true,['烈火燎原']=true,['血毒万里']=true,['五雷轰顶']=true,
     ['极冰凝杀']=true,['劫火焚杀']=true,['腐毒蚀杀']=true,['玄雷击杀']=true}
-local function blocked(name) return special[name] and "地点 / 引导 / 特殊技能待适配" or nil end
+local reviveSkills={['起死回生']=true}
+local function blocked(name,role)
+    if reviveSkills[name] then return "复活技能需专用时机，特殊技能待适配" end
+    if groundSkills[name] and role~="output" then return "地点 / 特殊技能待适配（仅允许配置为输出技能）" end
+    return nil
+end
 local Support={}
 function Support.skillList()
     init()
@@ -132,6 +137,7 @@ function Support.skillList()
 end
 Support.readAction=action
 Support.restriction=blocked
+Support.isGroundSkill=function(name) return groundSkills[name]==true end
 function Support.new(inspect)
     local s={last=-10000,report=-10000,petIndex=-1,skills={},pets={},lastbuff={},lastpet={},pending=nil,inspect=inspect}
     s.skills=Support.skillList()
@@ -298,11 +304,11 @@ function Support.tick(s,target)
 end
 function Support.outputAllowed(s,name)
     local a=find(s.skills,name);assert(a,"未找到已学输出技能："..name)
-    assert(not a.reason,name.."："..tostring(a.reason))
+    local why=blocked(name,"output");assert(not why,name.."："..tostring(why))
     for _,list in ipairs({s.heals,s.buffs,s.petHP,s.petMP,s.emei and s.emei.heals or {}}) do
         for _,n in ipairs(list) do assert(n~=name,"治疗 / 增益技能不能同时配置为输出："..name) end
     end
-    return a.index
+    return a.index,a.define,a.id
 end
 function Support.outputEnabled(s) if s.emei then return s.emei.attack end return cfg.heal_only~=true end
 function Support.inspect()

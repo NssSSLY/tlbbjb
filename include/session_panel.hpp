@@ -18,13 +18,14 @@ class QCheckBox;
 namespace tlbb {
 class SessionPanel final : public QWidget {
   public:
-    SessionPanel(GameInfo game, QJsonObject profile);
+    SessionPanel(GameInfo game, QJsonObject profile, bool embedded = false);
     ~SessionPanel() override;
     GameInfo game;
     std::function<void(QJsonArray)> runRequested;
     std::function<void(QJsonObject)> flowRequested;
     std::function<void()> pauseRequested, stopRequested, reloadRequested, detachRequested,
-                          saveRequested, copyRequested, associateRequested, favoritesChanged, shown;
+                          saveRequested, copyRequested, associateRequested, favoritesChanged, shown, activateRequested;
+    void triggerStart();
     QJsonObject profile() const;
     void setProfile(QJsonObject profile);
     void runtime(QString status, bool ready, bool running, QJsonObject live, qint64 bytes);
@@ -52,7 +53,7 @@ class SessionPanel final : public QWidget {
     QListWidget *taskSelector_ = nullptr, *categories_ = nullptr, *favorites_ = nullptr;
     QVBoxLayout *parameterLayout_ = nullptr;
     QTimeEdit *startTime_ = nullptr, *endTime_ = nullptr;
-    QCheckBox *addScheduled_ = nullptr;
+
     QJsonObject runtimeStates_;
     QString lastRuntimeStatus_;
     bool lastReady_ = false, lastBusy_ = false;
@@ -61,7 +62,7 @@ class SessionPanel final : public QWidget {
     QPlainTextEdit *logs_ = nullptr;
     QLabel *status_ = nullptr;
     QPushButton *start_ = nullptr, *pause_ = nullptr, *stop_ = nullptr;
-    bool applying_ = false, tearingDown_ = false;
+    bool applying_ = false, tearingDown_ = false, embedded_ = false;
     QJsonObject parameters(const QString &id) const;
     void normalizeOriginalTasks();
     QWidget *editor(const QString &id, QJsonObject values, std::function<void(QJsonObject)> changed);

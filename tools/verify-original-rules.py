@@ -1,7 +1,7 @@
 """Verify the direct-rule provenance and source/build tests; never builds packages."""
 from pathlib import Path
 import importlib.util,json,hashlib,sys
-ROOT=Path(__file__).resolve().parents[1]
+from release_version import BUILD, ROOT, VERSION
 spec=importlib.util.spec_from_file_location('rules',ROOT/'tools/original-lua-rules.py')
 rules=importlib.util.module_from_spec(spec);spec.loader.exec_module(rules)
 def read(p):return json.loads(p.read_text(encoding='utf-8-sig'))
@@ -34,13 +34,13 @@ assert metadata['original_bytecode'] and metadata['original_chunk_sha256']==proo
 assert metadata['module_sha256']==proof['original_chunk_sha256']
 assert metadata['original_instruction_sha256']==proof['original_instruction_sha256']
 helpers=read(out/'filter-provenance.json');assert len(helpers['functions'])==13
-core=read(ROOT/'.tools/build/client-0.15.0/self-test.json');assert core['status']=='pass' and core['passed_count']>=43,core.get('failure')
+core=read(BUILD/'self-test.json');assert core['status']=='pass' and core['passed_count']>=43,core.get('failure')
 assert all(any(name.startswith(prefix) for name in core['passed']) for prefix in ['original_qiju_bytecode','original_qiju_empty','original_qiju_entry','original_object_filters'])
-report={'status':'pass','version':'0.15.0','core_checks':core['passed_count'],'dungeons_audited':32,'direct_original_dungeons':1,
+report={'status':'pass','version':VERSION,'core_checks':core['passed_count'],'dungeons_audited':32,'direct_original_dungeons':1,
     'original_helper_functions':13,'original_instructions':605,'scene_id':61,'minimum_team_count':3,
     'numeric_and_control_flow_unchanged':True,'original_rule_executed_on_fake_host':True,'real_game_tested':False,
-    'installer_generated':(ROOT/'dist/packages/TLBBClient-0.15.0-Setup.exe').exists(),'zip_generated':(ROOT/'dist/packages/TLBBClient-0.15.0-full.zip').exists(),'lua_entry_sha256':proof['wrapper_sha256'],
-    'built_exe_sha256':sha(ROOT/'.tools/build/client-0.15.0/TLBB.exe'),'built_engine_sha256':sha(ROOT/'.tools/build/client-0.15.0/TLBBEngine.dll')}
-(ROOT/'artifacts/universal-runtime-0.15.0').mkdir(parents=True,exist_ok=True)
-(ROOT/'artifacts/universal-runtime-0.15.0/original-rule-verification.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    'installer_generated':(ROOT/'dist/packages'/f'TLBBClient-{VERSION}-Setup.exe').exists(),'zip_generated':(ROOT/'dist/packages'/f'TLBBClient-{VERSION}-full.zip').exists(),'lua_entry_sha256':proof['wrapper_sha256'],
+    'built_exe_sha256':sha(BUILD/'TLBB.exe'),'built_engine_sha256':sha(BUILD/'TLBBEngine.dll')}
+(ROOT/'artifacts'/f'universal-runtime-{VERSION}').mkdir(parents=True,exist_ok=True)
+(ROOT/'artifacts'/f'universal-runtime-{VERSION}'/'original-rule-verification.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
 print(json.dumps(report,ensure_ascii=False))

@@ -196,13 +196,29 @@ function TalkNpc(name, sleep)
     for _ = 1, 4 do Sleep(250); if confirm_route() then break end end
     if sleep then Sleep(sleep) end
 end
+local function try_native_talk(name)
+    if type(EnumEnvObj) ~= "function" or type(host) ~= "function" then return false end
+    local ok, list = pcall(EnumEnvObj)
+    if not ok or type(list) ~= "table" then return false end
+    local best, bestDst = nil, 15
+    for _, o in ipairs(list) do
+        if o and o.class == "NPC" and o.name == name and type(o.id) == "number" and type(o.server_id) == "number" and o.id >= 0 and o.server_id >= 0 then
+            local d = tonumber(o.dst) or 999
+            if d <= bestDst then best, bestDst = o, d end
+        end
+    end
+    if not best then return false end
+    local sent = pcall(host, "talk_npc", string.format("%d:%d", best.id, best.server_id))
+    return sent and quest_open(3000)
+end
 local function talk_at(name, x, y, scene, deadline)
     name = trim(name)
     MoveTo(x, y, scene, 3, deadline)
     Sleep(500)
     scene = tonumber(scene); if not scene or scene < 0 then scene = GetSceneID() end
-    -- Original GoToSceneNPC finishes movement, then calls TalkNpc only. Starting
-    -- another run command here can reset the arrival/interaction state.
+    -- Prefer direct CGameInterface native NPC interaction by nearby client ID (works on dynamic dungeon NPCs);
+    -- fall back to SetAutoRunTargetNPCName when not found or in offline fixtures without talk_npc.
+    if try_native_talk(name) then return end
     game(S.NpcTarget,nil,nil,name)
     Sleep(500)
     if not quest_open(10000) then error("未确认 NPC 对话，未提交领取 / 兑换：" .. name) end
@@ -631,6 +647,58 @@ function LoadScript(name)
     error("暂不支持加载原程序模块：" .. text(name))
 end
 function __cn_unsupported() error("该接口尚未接入（队伍/坐骑/物品使用）") end
+function __cn_dismount() return Dismount() end
+function __cn_use_item(name)
+    name = trim(name)
+    if name == "" then error("使用物品：名称不能为空") end
+    if type(GetLuaValue) ~= "function" then error("使用物品需要游戏内 Lua 引擎") end
+    local r = GetLuaValue(string.format([[-- cn:use-item
+        local want=%q
+        local function scan(kind,n)
+            for i=0,(n or 0)-1 do
+                local a,locked=PlayerPackage:EnumItem(kind,i)
+                if a and a:GetID()~=0 and locked~=true and a:GetName()==want then
+                    PlayerPackage:UseItem(kind=='quest' and (200+i) or i) return 1
+                end
+            end return 0
+        end
+        if scan('base',DataPool:GetBaseBag_Num())==1 then return 1 end
+        return scan('quest',DataPool:GetTaskBag_Num())]], name), "n")
+    return r == 1
+end
+function __cn_create_team()
+    if GetTeamCount() >= 1 then return true end
+    if type(GetLuaValue) ~= "function" then error("创建队伍需要游戏内 Lua 引擎") end
+    GetLuaValue("-- cn:create-team\nPlayer:CreateTeamSelf()", "", 0)
+    local start = GetTickCount()
+    repeat if GetTeamCount() >= 1 then return true end Sleep(250) until GetTickCount() - start >= 5000
+    return false
+end
+function __cn_leave_team()
+    if GetTeamCount() <= 0 then return true end
+    if type(GetLuaValue) ~= "function" then error("解散队伍需要游戏内 Lua 引擎") end
+    GetLuaValue("-- cn:leave-team\nPlayer:LeaveTeam()", "", 0)
+    local start = GetTickCount()
+    repeat if GetTeamCount() <= 0 then return true end Sleep(250) until GetTickCount() - start >= 5000
+    return false
+end
+function __cn_apply_team(name)
+    name = trim(name)
+    if name == "" then error("申请进组：队长名称不能为空") end
+    if type(GetLuaValue) ~= "function" then error("申请进组需要游戏内 Lua 引擎") end
+    GetLuaValue(string.format("-- cn:apply-team\nPlayer:SendAskJoinTeam(%q)", name), "", 0)
+    return true
+end
+function __cn_team_follow()
+    if type(GetLuaValue) ~= "function" then error("组队跟随需要游戏内 Lua 引擎") end
+    GetLuaValue("-- cn:team-follow\nif Player:IsLeader()==1 or Player:IsLeader()==true then Player:SendAskTeamFollow() else Player:AgreeTeamFollow() end", "", 0)
+    return true
+end
+function __cn_cancel_follow()
+    if type(GetLuaValue) ~= "function" then error("取消跟随需要游戏内 Lua 引擎") end
+    GetLuaValue("-- cn:cancel-follow\nPlayer:StopFollow()", "", 0)
+    return true
+end
 
 -- 商会取钱：依据 bag 模块 ShangHui_GetMoney（原自定义脚本里的 PS_GetMoney 是它的旧名）。
 -- 洛阳乔复盛打开商会管理，从商会利润中取出差额；原规则的换线（ChangeSceneLine）未接入。

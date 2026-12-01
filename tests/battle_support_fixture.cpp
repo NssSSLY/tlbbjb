@@ -422,6 +422,13 @@ function PushEvent(event,arg) assert(event=='3HUAN_OPEN_UI_RESULT' and arg==1) W
         test("pet_sacrifice_low_hp_blocked","{pet=true,pet_mp_skills='test-pet-mp'}","W.mp=10 W.petHP=50",start+"assert(not BattleSupport.tick(s))","",0,0);
         test("unlearned_heal_rejected","{heal_enabled=true,heal_skills='missing'}","",start,"未找到本角色",0,0);
         test("ground_skill_rejected","{heal_enabled=true,heal_skills='八阵图'}","",start,"特殊技能待适配",0,0);
+        test("ground_skill_allowed_for_output","{}","",start+"local idx,def,aid=BattleSupport.outputAllowed(s,'八阵图');assert(idx==3 and def==113 and aid==13 and BattleSupport.isGroundSkill('八阵图'))","",0,0);
+        test("generic_pet_happy_real_guid","{}","",
+            "__original_entry={original_token='002bb430'};LoadScript('original_generic_host');local h,slot=GetLuaValue('return mePetGetHappy(528280977864)','nn');assert(h==90 and slot==0)","",0,0);
+        test("generic_mibao_check_reads_frame","{}","",
+            "__original_entry={original_token='002bb430'};LoadScript('original_generic_host');assert(GetLuaValue('return meIsNeedCheckMibao()','n')==0);GetLuaValue('Pswprotect_BackGround_Env={this={IsVisible=function() return true end}}','',0);assert(GetLuaValue('return meIsNeedCheckMibao()','n')==1)","",0,0);
+        test("generic_raid_members_read","{}","function Player:IsInRaid() return true end Raid={GetMemberInfoByIdx=function(_,i,j) if i==0 and j==0 then return '团长',4,119,0,0 end if i==1 and j==2 then return '队员',7,118,0,0 end return '',0,0,0,0 end,IsMemberInSceneByIdx=function(_,i,j) return 1 end}",
+            "__original_entry={original_token='002bb430'};LoadScript('original_generic_host');local m=EnumMemberInfo(2);assert(#m==2 and m[1].name=='团长' and m[1].leader==1 and m[2].name=='队员' and m[2].squad==1 and m[2].slot==2)","",0,0);
         test("changed_skill_identity_rejected","{heal_enabled=true,heal_skills='test-heal'}","W.hp=30",start+"GetLuaValue('W.skillID=111','',0) BattleSupport.tick(s)","动作已变化",0,0);
         test("wrong_self_target_rejected","{heal_enabled=true,heal_skills='test-heal'}","W.hp=30 W.wrongTarget=true",start+"BattleSupport.tick(s)","目标变化",0,0);
         test("uncertain_cast_not_replayed","{heal_enabled=true,heal_skills='test-heal'}","W.hp=30 W.uncertain=true",start+"BattleSupport.tick(s)","uncertain fixture",1,0);

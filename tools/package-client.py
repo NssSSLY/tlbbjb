@@ -17,9 +17,7 @@ args=parser.parse_args()
 
 
 
-ROOT = Path(__file__).resolve().parents[1]
-
-STAGE = ROOT / "dist/TLBBClient-0.15.0"
+from release_version import ROOT, STAGE, VERIFICATION, VERSION
 
 OUTPUT = ROOT / "dist/packages"
 
@@ -47,7 +45,7 @@ for relative in ["TLBB.exe", "TLBBEngine.dll", "TLBBRuntime.dll", "scripts/built
 
 
 
-release = json.loads((ROOT/'artifacts/release-verification-0.15.0.json').read_text(encoding='utf-8'))
+release = json.loads(VERIFICATION.read_text(encoding='utf-8'))
 assets=release['resources']
 assert assets['loose_scripts'] and not assets['mounted']
 asset_index={a['path']:a for a in assets['files']}
@@ -79,7 +77,7 @@ assert qt_license.is_file(), "Qt LGPL license must be present"
 
 metadata = {
 
-    "schema": 1, "version": "0.15.0", "product": "TLBBClient",
+    "schema": 1, "version": VERSION, "product": "TLBBClient",
 
     "capabilities": {"home_binding": True, "launcher_binding": True, "single_game_panels": True,
 
@@ -111,8 +109,9 @@ metadata = {
 
 }
 
-release = json.loads((ROOT / 'artifacts/release-verification-0.15.0.json').read_text(encoding='utf-8'))
-assert release['status']=='pass' and release['sha256']==sha(STAGE/'TLBB.exe') and release['engine_sha256']==sha(STAGE/'TLBBEngine.dll')
+assert release['version']==VERSION and release['status']=='pass'
+for key, filename in [('sha256', 'TLBB.exe'), ('engine_sha256', 'TLBBEngine.dll'), ('runtime_sha256', 'TLBBRuntime.dll')]:
+    assert release[key]==sha(STAGE/filename), f'{filename} differs from the verified release'
 import subprocess
 pe = subprocess.run([str(ROOT/'.tools/Qt/Tools/mingw1310_64/bin/objdump.exe'),'-p',str(STAGE/'TLBBEngine.dll')],capture_output=True,text=True,check=True).stdout
 imports = re.findall(r'DLL Name: (\S+)',pe)
@@ -268,7 +267,7 @@ assert metadata["scripts"]
 
 (STAGE / "data/package-manifest.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-archive = OUTPUT / "TLBBClient-0.15.0-full.zip"
+archive = OUTPUT / f"TLBBClient-{VERSION}-full.zip"
 
 if args.include_zip:
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as z:
@@ -289,13 +288,13 @@ if args.include_zip:
 
             assert hashlib.sha256(z.read("TLBBClient/" + entry["path"])).hexdigest() == entry["sha256"]
 
-report = {"version": "0.15.0", "stage": str(STAGE), "zip": str(archive) if args.include_zip else None, "zip_generated":args.include_zip, "zip_bytes": archive.stat().st_size if args.include_zip else 0,
+report = {"version": VERSION, "stage": str(STAGE), "zip": str(archive) if args.include_zip else None, "zip_generated":args.include_zip, "zip_bytes": archive.stat().st_size if args.include_zip else 0,
 
           "zip_sha256": sha(archive) if args.include_zip else None, "file_count": len(metadata["files"]) + 1, "lua_count": len(metadata["scripts"]),
 
           "private_data_excluded": True, "runtime_bytes": sum(e["bytes"] for e in metadata["files"])}
 
-(ROOT / "artifacts/package-0.15.0.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+(ROOT / "artifacts" / f"package-{VERSION}.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 print(json.dumps(report, ensure_ascii=False))
 

@@ -45,7 +45,7 @@ function DungeonTactics.new(api,scene,bossNames)
     function T.holdPet() DungeonPetGuard.update(T.pet,true) end
     function T.restorePet() return DungeonPetGuard.update(T.pet,false) end
     function T.rows(rename)
-        local all=api.objects();assert(type(all)=='table' and #all<=512,'副本对象不可读')
+        local all=api.objects();assert(type(all)=='table' and #all<=2048,'副本对象不可读')
         local out={}
         for _,o in ipairs(all) do
             local name=tostring(rawget(o,'name') or '')

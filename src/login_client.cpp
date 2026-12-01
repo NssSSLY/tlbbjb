@@ -26,7 +26,7 @@ struct Channel {
     bool open(quint32 pid,const QString &created,const QString &root,QString &error){
         if(!binding.open(pid,root,created)){error="无法绑定本次启动的游戏进程";return false;}
         // The engine resolves its own addresses inside the game; this checks the file first so a mismatch is reported here, before anything is loaded.
-        {std::string why;if(!layout::ensure(reinterpret_cast<const wchar_t*>(binding.info().path.utf16()),why)){error="当前游戏版本无法自动识别登录接口，已停止自动登录："+QString::fromStdString(why);return false;}}
+        {std::string why;if(!layout::ensure(reinterpret_cast<const wchar_t*>(binding.info().path.utf16()),why)){error="当前游戏版本未通过自动登录检查，请在游戏窗口手动登录 · "+QString::fromStdString(why);return false;}}
         auto games=discoverGames(root);for(const auto &g:games)if(g.pid==pid&&g.created==created)window=reinterpret_cast<HWND>(g.window);
         DWORD owner=0;thread=GetWindowThreadProcessId(window,&owner);if(!window||owner!=pid||!thread){error="游戏窗口尚未就绪";return false;}
         auto path=QDir::toNativeSeparators(QCoreApplication::applicationDirPath()+"/TLBBEngine.dll");

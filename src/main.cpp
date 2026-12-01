@@ -95,7 +95,7 @@ int main(int argc, char **argv) {
     QApplication app(argc, argv);
     QString assetError;if(!tlbb::BuiltinResources::mount(assetError)){QMessageBox::critical(nullptr,"内置资源错误",assetError);return 2;}
     app.setApplicationName("TLBBClient");
-    app.setApplicationVersion("0.15.0");
+    app.setApplicationVersion(QStringLiteral(TLBB_APP_VERSION));
     app.setQuitOnLastWindowClosed(false);
     if(early.contains("--catalog-ui-self-test"))return runCatalogUiTests();
     const bool uiTest = early.contains("--ui-self-test");
@@ -114,7 +114,8 @@ int main(int argc, char **argv) {
         singleton = CreateMutexW(nullptr, FALSE, reinterpret_cast<LPCWSTR>(name.utf16()));
         if (singleton && GetLastError() == ERROR_ALREADY_EXISTS) {
             CloseHandle(singleton);
-            HWND existing = FindWindowW(nullptr, L"TLBB 启动器 · 0.15.0");
+            const auto title = QStringLiteral("TLBB 中控台 · ") + app.applicationVersion();
+            HWND existing = FindWindowW(nullptr, reinterpret_cast<LPCWSTR>(title.utf16()));
             if (existing) { ShowWindow(existing, SW_RESTORE); SetForegroundWindow(existing); }
             else QMessageBox::information(nullptr, "客户端已运行", "请通过托盘打开启动器，或在游戏前台按 Home。");
             return 0;

@@ -1,5 +1,69 @@
 # TLBB 客户端项目进度与继续入口
 
+## 2026-12-01 开发版 EXE 启动修复（0.16.4）
+
+- 开发构建自动在 TLBB.exe 旁放置所需的 Qt、MinGW 运行库和 Windows 平台插件，可从资源管理器直接打开开发版。
+- 本次修复开发启动，安装包仍由用户手动生成。
+
+## 2026-12-01 中控台登录抽屉及版本错误提示（0.16.3）
+
+- 账号配置默认收起，从“账号/登录”展开。增加“打开官方启动器”，可手动登录并保留已选择的账号配置。
+- 版本检查失败时，会话列表显示“只读 · 脚本不可执行”，悬停显示具体原因。自动登录失败提示可手动登录。
+- 本机新版游戏在登录和真实任务的共用检查中返回 relation global moved，当前版的自动登录和游戏内脚本仍不可用。
+
+## 2026-12-01 打包 Python 选择修复（0.16.2）
+
+- Windows PowerShell 可能同时找到真实 Python 与 WindowsApps 的商店别名。客户端构建和发布校验通过同一个脚本选择可运行的 Python 3.11+，跳过商店别名，并始终用单个绝对路径调用。
+- 本次只修复打包脚本，安装包由用户手动生成。
+
+## 2026-12-01 MinGW 编译器 DLL 修复（0.16.1）
+
+- MinGW 的 cc1plus、cc1、lto1 依赖 libwinpthread-1.dll。构建环境从同一套项目内 MinGW 的 bin 目录复制 DLL 到编译子程序同目录，使编译器在子进程 PATH 受限时也能加载该依赖。 同套运行库也放到项目内 Qt 工具目录，避免 rcc 和 windeployqt 依赖外部 PATH。
+- 安装包仍由用户手动生成。
+
+## 2026-12-01 版本与打包入口
+
+- 当前源码为 0.16.0。根目录 VERSION 统一用于 CMake、客户端显示、发布目录、校验报告和安装包命名。后续每轮功能、修复或规则交付递增版本。
+- 安装包由用户双击根目录 build-installer.cmd 生成。传入 -ShowPaths 只查询路径。当前版本的安装包尚未生成。
+
+## 2026-11-28 常驻挂载升级与高度集成单窗口中控台
+
+- **常驻挂载通道（一次挂钩、全程常驻）**：`src/resident_client.cpp` 将 `ResidentChannel` 从“每次 `exchange` 反复装卸 `WH_GETMESSAGE` 钩子”改为在 `open()` 一次性注册消息并安装 `persistentHook`，后续所有指令与状态轮询直接复用该常驻钩子，解绑或退出时在析构统一卸载，降低多开轮询开销和丢消息风险。
+- **单窗口高度集成中控台（零新增文件、体积精简）**：改造 `include/launcher_window.hpp`、`src/launcher_window.cpp`、`include/session_panel.hpp`、`src/session_panel.cpp`，不新增任何源码或资源文件。
+  - 顶部单行集成工具栏（目录、`账号/登录` 折叠抽屉、`自动挂载` 开关、`挂载全部`、`一键全启`、`一键全停`、`开始游戏`）。
+  - 左侧紧凑“游戏窗口中控表”（PID / 角色 / 场景 / 状态），支持自动发现并自动挂载运行中的 `Game.exe`（手动解绑的窗口记入 `manualDetached_` 不重复自动重挂），单击切号、双击手动挂载。
+  - 右侧 `QStackedWidget` 直接内嵌每个已挂载角色的紧凑版 `SessionPanel`（不再为每个多开窗口弹出独立大窗），同时保留 `Home`（挂载并切号呼出）、`Insert`（显隐中控台）、`End`（解绑当前号）、`Ctrl+Alt+End`（全停）热键。
+- **离线验证**：`.tools/build/client-0.15.0` 全量编译通过（含 `TLBB.exe`、`TLBBApp.dll`、`TLBBEngine.dll`），**9/9 CTest 全部通过**（`tlbb_client_self_tests`、`tlbb_catalog_ui_self_tests`、`tlbb_login_self_tests` 等全绿）；未生成安装器或更新已安装目录；真实游戏未实测。
+
+## 2026-11-28 第二、第三优先级：64 位原生技能释放、7 个中文接口与通用宿主补齐
+
+- **64 位原生技能释放（`CGameInterface +0xd0/+0xc8/+0xc0`）**：`include/game_layout.hpp` 自动定位并校验三个 `Player_UseSkill` thunk（2026-11-07 版为 `0x224940` 自身、`0x224980` 单体、`0x2249c0` 地面坐标，且断言三者均转发至同一核心函数）；`include/mechanism_world.hpp` 新增 `combat::skillCastReady`；`src/resident_bridge.cpp` 新增 `cast_skill` 宿主操作。
+- **解封 15 个地点/引导技能**：`scripts/legacy/modules/battle_support.lua` 与 `scripts/legacy/combat.lua` 放开 12 个地面阵法/群攻技能（`八阵图`、`桃花阵`、`定海神针`、`冰天雪地` 等）作为输出技能，释放时走原生 `cast_skill` `mode=2` 传入目标坐标，同时仍禁止误配为治疗/增益；放开 `如封似闭`、`呆若木鸡`、`江行初雪`；`起死回生` 仍保留专用复活限制；`dungeon_tactics.lua` 对象数校验同步放宽至 `2048`。
+- **7 个中文接口与通用宿主断头补齐**：`src/resident_client.cpp` 与 `scripts/legacy/compat.lua` 将 `下坐骑`、`使用物品`、`组队跟随`、`取消跟随`、`创建队伍`、`解散队伍`、`申请进组` 接入真实实现（保留 `__cn_unsupported` 符号）；`scripts/legacy/modules/original_generic_host.lua` 补齐 `mePetGetHappy`/`mePetCheckHappy` 真实珍兽 GUID 扫描、`meIsNeedCheckMibao` 密保窗检测，以及 `EnumMemberInfo(2)` 团队成员读取。
+- **离线验证**：`.tools/build/client-0.15.0` 全量编译通过，9/9 CTest 全部通过（含真实 `Bin64/Game.exe` 三个技能虚表地址自动校验、`skillCastReady` 6 项边界测试、`battle_support_fixture` 154 项全通过）；未生成安装器或更新已安装目录；真实游戏未实测。
+
+## 2026-11-28 第一优先级：底层稳定性与原生 NPC 交互
+
+- **执行预算放宽**：`include/game_text_session.hpp` 单次游戏 Lua 熔断从 `2ms / 5 万指令` 放宽至 `50ms / 50 万指令`；`src/resident_vm.cpp` 常驻 VM 单 tick 切片从 `2ms / 8 次调用 / 2.5 万指令` 放宽至 `10ms / 16 次调用 / 10 万指令`，减少多开掉帧误杀。
+- **对象树上限与瞬态重试**：`include/combat_world.hpp`、`include/mechanism_world.hpp`、`src/resident_bridge.cpp`、`src/gameplay_bridge.cpp` 以及 Lua 快照校验（`dungeon_api.lua`、`original_generic_host.lua`、`yanzi_api.lua`）将场景对象上限从 `512` 提高到 `2048`、DFS 栈深度从 `64` 提高到 `128`、读取时限放宽至 `25ms`，并在快照并发变化时内部重试最多 3 次（虚表/布局不匹配仍立即报错）。
+- **原生动态 NPC 对话**：`include/game_layout.hpp` 自动从 `CGameInterface` 虚表 `+0x100` 识别并校验 `talkNpcFunction`（2026-11-07 版 `0x225080`，`AIC_DEFAULT_EVENT = 0x1e`）；`src/resident_bridge.cpp` 新增 `talk_npc` 宿主操作（校验 `combat::npcTalkReady`：对象身份、类型、`<=15` 距离及接口虚表）；`scripts/legacy/compat.lua` 的 `talk_at` 到点后优先按附近 NPC `client_id` 走原生对话，未找到或未打开时回退 `SetAutoRunTargetNPCName`。
+- **离线验证**：已在 `.tools/build/client-0.15.0` 编译通过，9/9 CTest 全量通过（含 `layout_tests.hpp` 对真实 `Bin64/Game.exe` 的 `0x225080` 校验、`combat_tests.hpp` 600 对象场景测试、`yanzi_tests.hpp` `npcTalkReady` 6 项边界测试）；未生成安装器或更新已安装目录；真实游戏未实测。
+
+## 计划单项失败后继续
+
+- 计划页默认启用“单项失败后继续计划”。顺序和定时任务在轮到本项时分别校验，单项无法开始、超时失败、结果未核验会写状态和日志，随后继续处理计划。关闭开关恢复整张计划前检及任务自己的失败策略。
+- 定时任务在本时段保留执行记录，失败或未核验不删除任务，也不在同一时段重发。Worker 明确报告运行状态不确定时暂停计划，等人工确认。
+- 冰焰 V8 更新说明可确认活动开始前等待、部分任务超时可配置、钓鱼完成后继续计划等行为。其通用失败策略未取得函数证据。
+
+## 2026-11-28 角色计划面板
+
+- 计划页集中展示功能目录、当前计划和常用功能。顺序和定时用标签切换，双击加入当前标签。顺序计划可以在选中行后插入“明日开始”，等待到次日后执行其下方任务；计划末尾的“明日继续”保留整表循环用途。依据冰焰 V8 更新说明复现交互，布局为本项目设计。
+
+## 2026-11-28 冰焰路线及明日继续
+
+- 刷马贼增加“巡图路线”。保留现用路线作为默认；选冰焰 V8 时按旧 INI 的顺序使用 22 张地图的 343 个点，11 张地图复用相同路线。已逐点比对；旧坐标在当前游戏的可达性待用户实测。
+- 顺序列表增加“明日继续（次日从头执行）”。角色流程保持启动时，每天跑完设定轮数后等待本地次日，期间继续监视已启用的定时任务。停止或退出结束本次计划。若启用循环须设有限轮数。
+
 ## 2026-11-09 矿地对象接入（种植 / 挖矿 / 采药）
 
 - 只读实测（苏州田地 4 株作物、镜湖铜矿 1 处）：矿地是 `CTripperObject_Resource`（RTTI COL d61fc0，vtable RVA `0xc40688`），挂在同一对象管理器树里。`[obj+0x140]` 指向资源定义：`+0x08` GBK 名称（“晚产彩棉（生长中）”“铜矿”），`+0x2c` 类型（710000 矿；711001 生长中、711002 成熟，与原种地脚本 `zwType==711002` 一致）。

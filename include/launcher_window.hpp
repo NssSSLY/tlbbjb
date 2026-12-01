@@ -8,7 +8,7 @@
 #include <QSet>
 class QComboBox; class QLineEdit; class QCheckBox; class QListWidget;
 class QLabel; class QSystemTrayIcon; class QProcess;
-class QPushButton;
+class QPushButton; class QTableWidget; class QStackedWidget;
 class QTimer;
 namespace tlbb {
 class SessionPanel;
@@ -32,8 +32,12 @@ class MainWindow final : public QMainWindow, public QAbstractNativeEventFilter {
     QVector<GameInfo> games_;
     QLineEdit *root_=nullptr;
     QComboBox *district_=nullptr,*server_=nullptr,*role_=nullptr;
-    QCheckBox *multi_=nullptr;
+    QCheckBox *multi_=nullptr,*autoMount_=nullptr;
     QListWidget *accounts_=nullptr;
+    QTableWidget *gamesTable_=nullptr;
+    QStackedWidget *panelStack_=nullptr;
+    QWidget *loginDrawer_=nullptr,*emptyPage_=nullptr;
+    QSet<quint32> manualDetached_;
     QLabel *status_=nullptr;
     QSystemTrayIcon *tray_=nullptr;
     ClientStore store_;
@@ -75,7 +79,7 @@ class MainWindow final : public QMainWindow, public QAbstractNativeEventFilter {
     void bind(quint32 pid,const QString &source="home",QJsonObject identity={},bool show=true);
     void detach(quint32 pid,const QString &reason);
     void release(Session *s);
-    void send(Session *s,QJsonObject command);
+    bool send(Session *s,QJsonObject command);
     void handle(Session *s,const QJsonObject &event);
     void runQueue(Session *s,QJsonArray queue);
     void runNext(Session *s);
@@ -91,6 +95,10 @@ class MainWindow final : public QMainWindow, public QAbstractNativeEventFilter {
     GameInfo gameInfo(quint32 pid) const;
     quint32 foregroundGame() const;
     bool dispatchHotkey(quintptr id);
+    void refreshConsoleTable();
+    void selectConsoleSession(quint32 pid,bool raiseWindow=false);
+    void mountAllGames();
+    void startAll();
     void stopAll();
     void quitClient();
 };

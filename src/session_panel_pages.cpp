@@ -1,6 +1,7 @@
 #include "session_panel.hpp"
 #include "client_store.hpp"
 #include "profile_config.hpp"
+#include "flow_runner.hpp"
 #include "feature_plan.hpp"
 #include <QAction>
 #include <QApplication>
@@ -36,6 +37,7 @@
 namespace tlbb {
 static QString nameOf(const QJsonArray &catalog,const QString &id) {
     for(const auto &v:catalog)if(v.toObject().value("id").toString()==id)return v.toObject().value("name").toString();
+    if(id==FlowRunner::dayBreakTask)return "明日开始";
     if(id=="luoyang_move")return "洛阳坐标移动（已移除，请删除）";
     return id;
 }
@@ -112,7 +114,7 @@ void SessionPanel::setFavorite(const QString &id,bool enabled) {
     status_->setText(enabled?"已加入常用":"已移出常用");
 }
 QWidget *SessionPanel::queueBox(bool timed) {
-    auto *box=new QGroupBox(timed?"定时执行列表 [2]":"顺序执行列表 [1]");auto *layout=new QVBoxLayout(box);layout->setContentsMargins(5,8,5,5);
+    auto *box=new QWidget;auto *layout=new QVBoxLayout(box);layout->setContentsMargins(5,8,5,5);
     if(timed){auto *timeRow=new QHBoxLayout;startTime_=new QTimeEdit;endTime_=new QTimeEdit;startTime_->setObjectName("scheduleStart");endTime_->setObjectName("scheduleEnd");
         startTime_->setDisplayFormat("HH:mm");endTime_->setDisplayFormat("HH:mm");startTime_->setTime(QTime(0,1));endTime_->setTime(QTime(23,59));timeRow->addWidget(new QLabel("时段"));timeRow->addWidget(startTime_);timeRow->addWidget(new QLabel("—"));timeRow->addWidget(endTime_);auto *edit=new QPushButton("修改选中");timeRow->addWidget(edit);layout->addLayout(timeRow);
         connect(edit,&QPushButton::clicked,box,[this]{int i=scheduled_->currentRow();auto list=profile_.value("scheduled").toArray();if(i<0||i>=list.size())return;const int a=startTime_->time().hour()*60+startTime_->time().minute(),b=endTime_->time().hour()*60+endTime_->time().minute();if(a==b){status_->setText("开始和结束时间不能相同");return;}auto n=list[i].toObject();n.insert("start_minute",a);n.insert("end_minute",b);list[i]=n;profile_.insert("scheduled",list);refreshQueue();scheduled_->selectRow(i);});
@@ -127,7 +129,24 @@ QWidget *SessionPanel::queueBox(bool timed) {
     const auto data=profile_.value("flow").toObject();
     auto option=[&](QString key,QString text,bool fallback){auto *check=new QCheckBox(text);check->setObjectName("flow_"+key);check->setChecked(data.value(key).toBool(fallback));layout->addWidget(check);connect(check,&QCheckBox::toggled,box,[this,key](bool on){if(tearingDown_)return;auto flow=profile_.value("flow").toObject();flow.insert(key,on);profile_.insert("flow",flow);});};
     if(timed){option("monitor_scheduled","启动后监视定时任务",true);option("daily_scheduled","每日重复（跨日时段归前一天）",true);option("delete_completed","成功后删除本项",false);auto *wait=new QCheckBox("当前任务完成后再执行定时任务");wait->setChecked(true);wait->setEnabled(false);layout->addWidget(wait);}
-    else {option("loop","循环顺序任务",false);auto *row=new QHBoxLayout;row->addWidget(new QLabel("循环轮数（0 不限）"));auto *limit=new QSpinBox;limit->setObjectName("flow_loop_limit");limit->setRange(0,999);limit->setValue(data.value("loop_limit").toInt(1));row->addWidget(limit);layout->addLayout(row);connect(limit,&QSpinBox::valueChanged,box,[this](int v){auto flow=profile_.value("flow").toObject();flow.insert("loop_limit",v);profile_.insert("flow",flow);});}
+    else {
+        auto *dayBreak=new QPushButton("插入明日开始");
+        dayBreak->setObjectName("insertPlanDayBreak");
+        layout->addWidget(dayBreak);
+        connect(dayBreak,&QPushButton::clicked,box,[this]{
+            auto list=profile_.value("queue").toArray();
+            if(list.size()>=64){status_->setText("顺序计划最多 64 项");return;}
+            const int row=queue_->currentRow();
+            const int index=row<0?int(list.size()):row+1;
+            list.insert(index,QJsonObject{{"task",FlowRunner::dayBreakTask},{"enabled",true},{"params",QJsonObject{}},{"node_id",QUuid::createUuid().toString(QUuid::WithoutBraces)}});
+            profile_.insert("queue",list);
+            refreshQueue();
+            queue_->selectRow(index);
+        });
+        option("continue_on_failure","单项失败后继续计划",true);
+        if(auto *policy=box->findChild<QCheckBox*>("flow_continue_on_failure"))
+            policy->setToolTip("适用于顺序和定时计划。开启后单项失败、无法开始或结果未核验时继续下一项；关闭后按各任务的失败设置处理。");
+        option("next_day","明日继续（次日从头执行）",false);option("loop","循环顺序任务",false);auto *row=new QHBoxLayout;row->addWidget(new QLabel("循环轮数（0 不限）"));auto *limit=new QSpinBox;limit->setObjectName("flow_loop_limit");limit->setRange(0,999);limit->setValue(data.value("loop_limit").toInt(1));row->addWidget(limit);layout->addLayout(row);connect(limit,&QSpinBox::valueChanged,box,[this](int v){auto flow=profile_.value("flow").toObject();flow.insert("loop_limit",v);profile_.insert("flow",flow);});}
     return box;
 }
 QWidget *SessionPanel::libraryPage() {
@@ -136,14 +155,18 @@ QWidget *SessionPanel::libraryPage() {
     search_=new QLineEdit;search_->setObjectName("taskSearch");search_->setPlaceholderText("搜索任务");category_=new QComboBox(page);category_->setObjectName("taskCategory");category_->addItems({"全部","副本","生活","日常","活动","限时","野外","战斗","挂机","成长","工具","交易","常用","优先接入"});for(const auto &v:catalog_){const auto c=v.toObject().value("category").toString();if(!c.isEmpty()&&category_->findText(c)<0)category_->addItem(c);}category_->hide();filters->addWidget(search_,1);ll->addLayout(filters);
     auto *catalogBody=new QHBoxLayout;categories_=new QListWidget;categories_->setObjectName("taskCategoryList");categories_->setFixedWidth(82);for(int i=0;i<category_->count();++i)categories_->addItem(category_->itemText(i));categories_->setCurrentRow(0);catalogBody->addWidget(categories_);
     library_=new QTableWidget(0,3);library_->setObjectName("taskLibrary");library_->setHorizontalHeaderLabels({"类型","功能名称","状态"});library_->verticalHeader()->hide();library_->setSelectionBehavior(QAbstractItemView::SelectRows);library_->setSelectionMode(QAbstractItemView::SingleSelection);library_->setEditTriggers(QAbstractItemView::NoEditTriggers);library_->horizontalHeader()->setSectionResizeMode(0,QHeaderView::ResizeToContents);library_->horizontalHeader()->setSectionResizeMode(1,QHeaderView::Stretch);library_->horizontalHeader()->setSectionResizeMode(2,QHeaderView::ResizeToContents);catalogBody->addWidget(library_,1);ll->addLayout(catalogBody,1);
-    addScheduled_=new QCheckBox("双击添加到定时列表");ll->addWidget(addScheduled_);auto *actionRow=new QHBoxLayout;
-    for(const auto &text:QStringList{"参数","加入顺序","加入定时","加入常用"}){auto *b=new QPushButton(text);if(text=="加入常用")b->setObjectName("favoriteAdd");actionRow->addWidget(b);connect(b,&QPushButton::clicked,left,[this,text]{int r=library_->currentRow();if(r<0)return;const auto id=library_->item(r,0)->data(Qt::UserRole).toString();if(text=="参数")selectTask(id);else if(text=="加入常用")setFavorite(id,true);else addTask(id,text=="加入定时");});}ll->addLayout(actionRow);split->addWidget(left);split->addWidget(queueBox(false));split->addWidget(queueBox(true));
+    auto *actionRow=new QHBoxLayout;
+    for(const auto &text:QStringList{"参数","加入顺序","加入定时","加入常用"}){auto *b=new QPushButton(text);if(text=="加入常用")b->setObjectName("favoriteAdd");actionRow->addWidget(b);connect(b,&QPushButton::clicked,left,[this,text]{int r=library_->currentRow();if(r<0)return;const auto id=library_->item(r,0)->data(Qt::UserRole).toString();if(text=="参数")selectTask(id);else if(text=="加入常用")setFavorite(id,true);else addTask(id,text=="加入定时");});}ll->addLayout(actionRow);split->addWidget(left);auto *plans=new QTabWidget;
+    plans->setObjectName("planLists");
+    plans->addTab(queueBox(false),"顺序计划");
+    plans->addTab(queueBox(true),"定时计划");
+    split->addWidget(plans);
     auto *favoriteBox=new QGroupBox("常用（最多 5 项）");favoriteBox->setMinimumWidth(140);auto *fl=new QVBoxLayout(favoriteBox);favorites_=new QListWidget;favorites_->setObjectName("favoriteTasks");fl->addWidget(favorites_,1);
     for(const auto &action:QStringList{"运行","参数","加入顺序","移除"}){auto *button=new QPushButton(action);if(action=="运行")button->setObjectName("favoriteRun");if(action=="移除")button->setObjectName("favoriteRemove");fl->addWidget(button);connect(button,&QPushButton::clicked,favoriteBox,[this,action]{auto *item=favorites_->currentItem();if(!item)return;const auto id=item->data(Qt::UserRole).toString();if(action=="移除")setFavorite(id,false);else if(action=="参数")selectTask(id);else if(action=="加入顺序")addTask(id,false);else if(plannedTask(catalog_,id).value("planning_only").toBool())status_->setText("此任务尚未适配");else if(runRequested)runRequested(QJsonArray{QJsonObject{{"task",id},{"enabled",true},{"params",parameters(id)}}});});}
     connect(favorites_,&QListWidget::itemDoubleClicked,favoriteBox,[this](QListWidgetItem *item){const auto id=item->data(Qt::UserRole).toString();if(plannedTask(catalog_,id).value("planning_only").toBool())status_->setText("此任务尚未适配");else if(runRequested)runRequested(QJsonArray{QJsonObject{{"task",id},{"enabled",true},{"params",parameters(id)}}});});
-    split->addWidget(favoriteBox);split->setSizes({360,260,300,160});
+    split->addWidget(favoriteBox);split->setSizes({360,550,160});
     connect(search_,&QLineEdit::textChanged,page,[this]{updateLibrary();});connect(category_,&QComboBox::currentIndexChanged,page,[this](int i){if(categories_->currentRow()!=i)categories_->setCurrentRow(i);updateLibrary();});connect(categories_,&QListWidget::currentRowChanged,page,[this](int i){if(i>=0&&category_->currentIndex()!=i)category_->setCurrentIndex(i);});
-    connect(library_,&QTableWidget::cellDoubleClicked,page,[this](int row){addTask(library_->item(row,0)->data(Qt::UserRole).toString(),addScheduled_->isChecked());});
+    connect(library_,&QTableWidget::cellDoubleClicked,page,[this,plans](int row){addTask(library_->item(row,0)->data(Qt::UserRole).toString(),plans->currentIndex()==1);});
     library_->setContextMenuPolicy(Qt::CustomContextMenu);connect(library_,&QTableWidget::customContextMenuRequested,page,[this](const QPoint &point){const auto *item=library_->itemAt(point);if(!item)return;const QString id=library_->item(item->row(),0)->data(Qt::UserRole).toString();QPointer<SessionPanel> self(this);QPointer<QMenu> menu=new QMenu(this);
         auto *params=menu->addAction("设置功能参数"),*run=menu->addAction("立即运行本项"),*regular=menu->addAction("加入顺序列表"),*timed=menu->addAction("加入定时列表");run->setEnabled(!plannedTask(catalog_,id).value("planning_only").toBool());const bool favorite=profile_.value("favorites").toArray().contains(id);auto *star=menu->addAction(favorite?"移出常用":"加入常用");auto *chosen=menu->exec(library_->viewport()->mapToGlobal(point));if(!self)return;if(menu)menu->deleteLater();
         if(chosen==params)selectTask(id);else if(chosen==regular)addTask(id);else if(chosen==timed)addTask(id,true);else if(chosen==run){if(runRequested)runRequested(QJsonArray{QJsonObject{{"task",id},{"enabled",true},{"params",parameters(id)}}});}else if(chosen==star)setFavorite(id,!favorite);
@@ -154,13 +177,13 @@ void SessionPanel::addTask(const QString &id,bool timed) {
     const QString key=timed?"scheduled":"queue";auto list=profile_.value(key).toArray();if(list.size()>=64){status_->setText("每个列表最多 64 项");return;}
     QJsonObject node{{"node_id",QUuid::createUuid().toString(QUuid::WithoutBraces)},{"task",id},{"enabled",true},{"params",parameters(id)}};
     if(timed){const auto a=startTime_->time(),b=endTime_->time();if(a==b){status_->setText("开始和结束时间不能相同");return;}node.insert("start_minute",a.hour()*60+a.minute());node.insert("end_minute",b.hour()*60+b.minute());}
-    list.append(node);profile_.insert(key,list);refreshQueue();status_->setText("已加入"+(timed?QString("定时"):QString("顺序"))+"列表；参数已保存为本节点快照");
+    list.append(node);profile_.insert(key,list);refreshQueue();if(auto *plans=findChild<QTabWidget*>("planLists"))plans->setCurrentIndex(timed?1:0);status_->setText("已加入"+(timed?QString("定时"):QString("顺序"))+"列表；参数已保存为本节点快照");
 }
 void SessionPanel::refreshQueue() {
     for(bool timed:{false,true}){auto *table=timed?scheduled_:queue_;if(!table)continue;const QSignalBlocker blocker(table);const auto list=profile_.value(timed?"scheduled":"queue").toArray();table->setRowCount(list.size());
         for(int row=0;row<list.size();++row){const auto node=list[row].toObject();auto *enabled=new QTableWidgetItem;enabled->setCheckState(node.value("enabled").toBool(true)?Qt::Checked:Qt::Unchecked);table->setItem(row,0,enabled);int col=1;
             if(timed)table->setItem(row,col++,new QTableWidgetItem(timeText(node.value("start_minute").toInt())+"–"+timeText(node.value("end_minute").toInt())));
-            auto *task=new QTableWidgetItem(nameOf(catalog_,node.value("task").toString()));task->setToolTip("参数为加入列表时的独立快照；双击编辑");table->setItem(row,col++,task);table->setItem(row,col,new QTableWidgetItem(runtimeStates_.value(node.value("node_id").toString()).toString(node.value("enabled").toBool()?"待启动":"禁用")));
+            auto *task=new QTableWidgetItem(nameOf(catalog_,node.value("task").toString()));task->setToolTip(node.value("task")==FlowRunner::dayBreakTask?"到达此行后，次日从下一项继续":"双击编辑本项参数");table->setItem(row,col++,task);table->setItem(row,col,new QTableWidgetItem(runtimeStates_.value(node.value("node_id").toString()).toString(node.value("enabled").toBool()?"待启动":"禁用")));
         }
     }
 }
@@ -175,7 +198,7 @@ void SessionPanel::changeNode(bool timed,const QString &action) {
 }
 void SessionPanel::editNode(bool timed) {
     auto *table=timed?scheduled_:queue_;const QString key=timed?"scheduled":"queue";const int row=table->currentRow();const auto list=profile_.value(key).toArray();if(row<0||row>=list.size())return;
-    const auto node=list[row].toObject();const auto id=node.value("node_id").toString();auto *dialog=new QDialog(this);dialog->setAttribute(Qt::WA_DeleteOnClose);dialog->setWindowTitle("节点参数 · "+nameOf(catalog_,node.value("task").toString()));dialog->resize(800,560);auto *layout=new QVBoxLayout(dialog);
+    const auto node=list[row].toObject();if(node.value("task")==FlowRunner::dayBreakTask){status_->setText("到达此行后，次日从下一项继续");return;}const auto id=node.value("node_id").toString();auto *dialog=new QDialog(this);dialog->setAttribute(Qt::WA_DeleteOnClose);dialog->setWindowTitle("节点参数 · "+nameOf(catalog_,node.value("task").toString()));dialog->resize(800,560);auto *layout=new QVBoxLayout(dialog);
     layout->addWidget(editor(node.value("task").toString(),node.value("params").toObject(),[this,key,id](QJsonObject params){if(params.value("combat").toBool()){auto system=profile_.value("battle").toObject();system.insert("enabled",system.value("enabled").toBool(true));params.insert("battle_system",system);}auto nodes=profile_.value(key).toArray();for(int i=0;i<nodes.size();++i){auto n=nodes[i].toObject();if(n.value("node_id").toString()==id){n.insert("params",params);nodes[i]=n;}}profile_.insert(key,nodes);refreshQueue();}));auto *done=new QDialogButtonBox(QDialogButtonBox::Close);done->button(QDialogButtonBox::Close)->setText("完成");layout->addWidget(done);connect(done,&QDialogButtonBox::rejected,dialog,&QDialog::close);dialog->show();
 }
 QWidget *SessionPanel::configForm(const QString &section,const QString &title,const QJsonArray &fields) {
@@ -263,7 +286,7 @@ QWidget *SessionPanel::savePage() {
 }
 void SessionPanel::build() {
     queue_=scheduled_=library_=nullptr;taskSelector_=categories_=favorites_=nullptr;parameterLayout_=nullptr;auto *outer=new QVBoxLayout(this);outer->setContentsMargins(0,0,0,0);outer->setSpacing(3);tabs_=new QTabWidget;tabs_->setObjectName("sessionTabs");outer->addWidget(tabs_,1);
-    tabs_->addTab(libraryPage(),"所有功能");tabs_->addTab(parameterPage(),"参数");tabs_->addTab(rulePage("protection"),"保护");tabs_->addTab(rulePage("battle"),"技能");tabs_->addTab(rulePage("team"),"组队组团");tabs_->addTab(itemPage(),"物品");
+    tabs_->addTab(libraryPage(),"计划");tabs_->addTab(parameterPage(),"参数");tabs_->addTab(rulePage("protection"),"保护");tabs_->addTab(rulePage("battle"),"技能");tabs_->addTab(rulePage("team"),"组队组团");tabs_->addTab(itemPage(),"物品");
     auto *other=new QWidget;auto *otherLayout=new QVBoxLayout(other);auto *settings=configForm("other","执行偏好",{field("allow_manual","允许人工干预后重新核对任务","bool",true),field("log_level","日志级别","choice","普通",{"普通","详细"})});otherLayout->addWidget(settings,1);auto *actions=new QHBoxLayout;
     for(const auto &text:QStringList{"重新加载 Lua","关联账号 / 角色","解绑此游戏"}){auto *b=new QPushButton(text);actions->addWidget(b);connect(b,&QPushButton::clicked,other,[this,text]{if(text=="重新加载 Lua"&&reloadRequested)reloadRequested();if(text=="关联账号 / 角色"&&associateRequested)associateRequested();if(text=="解绑此游戏"&&detachRequested)detachRequested();});}otherLayout->addLayout(actions);tabs_->addTab(other,"其他");
     auto *info=new QWidget;auto *infoLayout=new QVBoxLayout(info);infoLayout->addWidget(new QLabel(QString("当前游戏 PID：%1").arg(game.pid)));
@@ -314,7 +337,7 @@ void SessionPanel::build() {
     connect(originalSearch,&QLineEdit::textChanged,originalPage,[originalTable](const QString &text){for(int row=0;row<originalTable->rowCount();++row)originalTable->setRowHidden(row,!originalTable->item(row,0)->data(Qt::UserRole+1).toString().contains(text,Qt::CaseInsensitive));});
     connect(originalTable,&QTableWidget::cellDoubleClicked,this,[this,originalTable](int row){const auto id=originalTable->item(row,0)->data(Qt::UserRole).toString();if(!id.isEmpty())selectTask(id);});
     infoTabs->addTab(originalPage,"原 Lua 模块");infoLayout->addWidget(infoTabs,1);tabs_->addTab(info,"信息");tabs_->addTab(savePage(),"保存");
-    auto *buttons=new QHBoxLayout;buttons->setContentsMargins(8,2,8,2);start_=new QPushButton("启动脚本");start_->setObjectName("startFlow");pause_=new QPushButton("暂停 / 恢复");stop_=new QPushButton("停止脚本");buttons->addWidget(start_);buttons->addWidget(pause_);buttons->addWidget(stop_);buttons->addStretch();auto *copy=new QPushButton("复制配置"),*save=new QPushButton("保存");buttons->addWidget(copy);buttons->addWidget(save);outer->addLayout(buttons);
+    auto *buttons=new QHBoxLayout;buttons->setContentsMargins(8,2,8,2);start_=new QPushButton("开始计划");start_->setObjectName("startFlow");pause_=new QPushButton("暂停 / 恢复");stop_=new QPushButton("停止计划");buttons->addWidget(start_);buttons->addWidget(pause_);buttons->addWidget(stop_);buttons->addStretch();auto *copy=new QPushButton("复制配置"),*save=new QPushButton("保存");buttons->addWidget(copy);buttons->addWidget(save);outer->addLayout(buttons);
     connect(start_,&QPushButton::clicked,this,[this]{if(flowRequested)flowRequested(QJsonObject{{"queue",profile_.value("queue").toArray()},{"scheduled",profile_.value("scheduled").toArray()},{"flow",profile_.value("flow").toObject()}});else if(runRequested)runRequested(enabledQueue());});connect(pause_,&QPushButton::clicked,this,[this]{if(pauseRequested)pauseRequested();});connect(stop_,&QPushButton::clicked,this,[this]{if(stopRequested)stopRequested();});connect(copy,&QPushButton::clicked,this,[this]{if(copyRequested)copyRequested();});connect(save,&QPushButton::clicked,this,[this]{if(saveRequested)saveRequested();});
     status_=new QLabel;status_->setContentsMargins(8,3,8,4);status_->setWordWrap(true);outer->addWidget(status_);refreshQueue();tabs_->setCurrentIndex(qBound(0,profile_.value("tab").toInt(),tabs_->count()-1));connect(tabs_,&QTabWidget::currentChanged,this,[this](int i){if(!tearingDown_)profile_.insert("tab",i);});runtime("等待绑定",false,false,{},0);
 }

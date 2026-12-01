@@ -4,10 +4,14 @@
 #ifndef OutputDir
   #error OutputDir required
 #endif
+#ifndef AppVersion
+  #error AppVersion required
+#endif
 [Setup]
 AppId={{F6413950-C80B-4515-BF01-10417B981374}
 AppName=TLBB Launcher
-AppVersion=0.15.0
+AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}
 AppPublisher=TLBBClient Project
 DefaultDirName=E:\TLBBClient
 DisableDirPage=no
@@ -17,7 +21,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutputDir}
-OutputBaseFilename=TLBBClient-0.15.0-Setup
+OutputBaseFilename=TLBBClient-{#AppVersion}-Setup
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern

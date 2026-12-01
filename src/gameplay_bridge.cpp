@@ -97,8 +97,6 @@ void execute(gameplay::Packet &p){
         if(p.manual&&gameplay::snippetIssuesAction(p.argument)){reject(ERROR_BUSY,L"请先完成游戏验证");return;}
         if(p.argument==gameplay::CombatScan||p.argument==gameplay::CombatCast){
             if(world.scene!=p.args.ints[0]){reject(ERROR_INVALID_STATE,L"场景已变化，战斗请求已停止");return;}
-            const auto scanStarted=GetTickCount64();
-            auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-scanStarted<=12&&live::read(GetCurrentProcess(),at,to,n);};
             auto enemy=[&](uintptr_t player,uintptr_t npc){
                 uintptr_t system=0,vt=0,fn=0;
                 if(!live::get(GetCurrentProcess(),base+live::relationGlobal,system)||!live::get(GetCurrentProcess(),system,vt)
@@ -106,9 +104,14 @@ void execute(gameplay::Packet &p){
                 using Relation=int (*)(void*,void*,void*,int);
                 return reinterpret_cast<Relation>(fn)(reinterpret_cast<void*>(system),reinterpret_cast<void*>(player),reinterpret_cast<void*>(npc),0)!=0?1:0;
             };
-            combat::Scan scan;
-            if(!combat::scan(read,enemy,base,p.args.ints[1],p.args.ints[2],p.args.reals[0],p.args.reals[1],p.args.reals[2],scan)){
-                reject(ERROR_INVALID_DATA,L"怪物快照无效或场景对象超过 512，战斗已停止");return;
+            combat::Scan scan;bool scanned=false;
+            for(int attempt=0;attempt<3&&!scanned;++attempt){
+                const auto scanStarted=GetTickCount64();
+                auto read=[&](uintptr_t at,void *to,size_t n){return GetTickCount64()-scanStarted<=25&&live::read(GetCurrentProcess(),at,to,n);};
+                scanned=combat::scan(read,enemy,base,p.args.ints[1],p.args.ints[2],p.args.reals[0],p.args.reals[1],p.args.reals[2],scan);
+            }
+            if(!scanned){
+                reject(ERROR_INVALID_DATA,L"怪物快照无效或场景对象超过 2048，战斗已停止");return;
             }
             if(p.argument==gameplay::CombatScan){
                 p.resultCount=8;const auto &t=scan.target;

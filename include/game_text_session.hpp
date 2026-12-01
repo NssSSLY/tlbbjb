@@ -37,7 +37,7 @@ class GameTextSession {
     inline static thread_local GameTextSession *active_=nullptr;
     static void budget(void *l,void*){
         auto s=active_;if(!s)return;s->instructions_+=1000;
-        if(s->instructions_>=50000||std::chrono::steady_clock::now()>=s->deadline_){s->push_(l,"Game Lua execution budget exceeded");s->error_(l);}
+        if(s->instructions_>=500000||std::chrono::steady_clock::now()>=s->deadline_){s->push_(l,"Game Lua execution budget exceeded");s->error_(l);}
     }
     template<class T>T function(const char *n){auto p=game_lua::api<T>(dll_,n);if(!p)throw std::runtime_error("Missing game Lua SDK entry");return p;}
 public:
@@ -77,7 +77,7 @@ public:
         auto fail=[&]{const auto why=type(vm_,-1)==4?text(vm_,-1):nullptr;throw std::runtime_error(why?fromGame(why):"Game Lua execution failed");};
         if(load(vm_,source.data(),source.size(),"=task.game")!=0)fail();
         function<Index>("lua_pushvalue")(vm_,1);function<int (*)(void*,int)>("lua_setfenv")(vm_,2);
-        instructions_=0;deadline_=std::chrono::steady_clock::now()+std::chrono::milliseconds(2);active_=this;hook_(vm_,budget,8,1000);
+        instructions_=0;deadline_=std::chrono::steady_clock::now()+std::chrono::milliseconds(50);active_=this;hook_(vm_,budget,8,1000);
         const int code=function<int (*)(void*,int,int,int)>("lua_pcall")(vm_,0,count,0);
         hook_(vm_,nullptr,0,0);active_=nullptr;if(code!=0)fail();
         Values out;size_t total=0;

@@ -2,9 +2,9 @@
 from pathlib import Path
 import hashlib,importlib.util,json,re
 
-ROOT=Path(__file__).resolve().parents[1]
-BUILD=ROOT/'.tools/build/client-0.15.0'
-OUT=ROOT/'artifacts/npc-lua-compat-0.15.0'
+from release_version import BUILD, ROOT, VERSION
+REFERENCE=ROOT/'artifacts/npc-lua-compat-0.15.0'
+OUT=ROOT/'artifacts'/f'npc-lua-compat-{VERSION}'
 def read(p):return json.loads(p.read_text(encoding='utf-8-sig'))
 def sha(p):return hashlib.file_digest(p.open('rb'),'sha256').hexdigest()
 spec=importlib.util.spec_from_file_location('rules',ROOT/'tools/original-lua-rules.py')
@@ -33,7 +33,7 @@ for task_id,(token,kind) in tokens.items():
     assert task['validation_contract']==catalog[task_id]['validation_contract']=='original_daily_v1'
     proofs.append({'id':task_id,'instructions':proof['instruction_count'],'entry_sha256':sha(entry)})
 reader,proto=rules.load('0049c027');functions=rules.bindings(proto)
-shared=read(OUT/'shared-provenance.json')
+shared=read(REFERENCE/'shared-provenance.json')
 module=ROOT/'scripts/legacy/modules/original_daily_functions.lua'
 shared_source=['-- Original shared parsers; instruction trees are preserved.']
 for proof in shared:
@@ -44,11 +44,11 @@ assert module.read_text(encoding='utf-8')=='\n'.join(shared_source)+'\n'
 core=read(BUILD/'self-test.json')
 assert core['status']=='pass' and 'original_daily_sdk_text_counts_limits_and_queue_progression' in core['passed']
 assert 'task_lifecycle_requires_precheck_and_verified_terminal_receipt' in core['passed']
-cases=read(OUT/'daily-task-cases.json')
+cases=read(REFERENCE/'daily-task-cases.json')
 assert cases['status']=='pass' and cases['case_count']>=20 and all(c['passed'] for c in cases['cases'])
 for task_id in ('tlzz_shitu_xinlianxin','tlzz_xingyun','tlzz_gulanyu'):assert any(c['task']==task_id for c in cases['cases'])
 snippets=read(BUILD/'gameplay-snippet-test.json');battle=read(BUILD/'battle-support-test.json')
-report={'status':'pass','version':'0.15.0','original_tasks':proofs,'original_shared_functions':len(shared),
+report={'status':'pass','version':VERSION,'original_tasks':proofs,'original_shared_functions':len(shared),
         'core_checks':core['passed_count'],'sdk_task_cases':cases['case_count'],
         'strict_daily_contracts':len(tokens),'sdk_tested_daily_contracts':3,'legacy_task_count':len(manifest),'other_task_contract_audit_complete':False,
         'numeric_and_control_flow_unchanged':True,'real_game_tested':False,

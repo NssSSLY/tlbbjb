@@ -9,15 +9,15 @@ import sys
 import time
 import uuid
 
-ROOT=Path(__file__).resolve().parents[1]
+from release_version import BUILD, ROOT, STAGE, VERIFICATION, VERSION
 sys.path.insert(0,str(ROOT/".tools/pythonpkgs"))
 import psutil
-exe=Path(sys.argv[1]) if len(sys.argv)>1 else ROOT/"dist/TLBBClient-0.15.0/TLBB.exe"
-out=ROOT/"artifacts/native-ui-0.15.0"
+exe=Path(sys.argv[1]) if len(sys.argv)>1 else STAGE/"TLBB.exe"
+out=ROOT/"artifacts"/f"native-ui-{VERSION}"
 out.mkdir(parents=True,exist_ok=True)
-fixture=ROOT/"artifacts/binding-fixtures-0.15.0"
+fixture=ROOT/"artifacts"/f"binding-fixtures-{VERSION}"
 (fixture/"Bin64").mkdir(parents=True,exist_ok=True)
-owned=ROOT/".tools/build/client-0.15.0/TLBBFixture.exe"
+owned=BUILD/"TLBBFixture.exe"
 shutil.copy2(owned,fixture/"Bin64/Game.exe")
 shutil.copy2(owned,fixture/"Launch.exe")
 shutil.copy2(owned,fixture/"Launch.bin")
@@ -53,9 +53,12 @@ catalog=ROOT/"design/task-catalog.json"
 assert (stage/"scripts/tasks/catalog.json").read_bytes()==catalog.read_bytes()
 assets["files"].append({"path":"tasks/catalog.json","bytes":catalog.stat().st_size,"sha256":hashlib.sha256(catalog.read_bytes()).hexdigest()})
 # The full self-tests read the built-in resource bundle, which only the development executable mounts.
-core_exe=ROOT/".tools/build/client-0.15.0/TLBB.exe"
+core_exe=BUILD/"TLBB.exe"
 result=subprocess.run([str(core_exe),"--self-test",str(ROOT),str(out/"core-tests.json")],capture_output=True,timeout=400,creationflags=subprocess.CREATE_NO_WINDOW)
-assert result.returncode==0,"Core self-tests failed"
+if result.returncode:
+    core_report=out/"core-tests.json"
+    reason=json.loads(core_report.read_text(encoding="utf-8-sig")).get("failure") if core_report.is_file() else result.stderr.decode(errors="replace")
+    raise RuntimeError(f"Core self-tests failed: {reason}")
 run(["--login-self-test","--project-root",ROOT,"--report",out/"login-tests.json"])
 # An earlier run leaves a deliberately protected fixture account on disk. Each run
 # needs its own fake data directory so that account cannot affect a later launch test.
@@ -96,12 +99,13 @@ result=subprocess.run([str(chinese/"TLBB.exe"),"--ui-smoke",str(out/"launcher-ch
 assert result.returncode==0,f"Launcher failed in a Chinese install folder: {result.returncode}"
 assert (out/"launcher-chinese.json").is_file(),"Chinese install folder wrote no report"
 shutil.rmtree(chinese)
-report={"status":"pass","exe":str(exe),"sha256":hashlib.sha256(exe.read_bytes()).hexdigest(),"developer_path_removed":True,"core_test_count":core["passed_count"],"native_ui_check_count":len(native["checks"]),"native_ui_process_exit":process.returncode,"native_hotkeys_verified_on_owned_fixtures":native["native_hotkey_input_verified_on_owned_fixtures"],"real_game_tested":False,"gameplay_actions_sent":0,"host_working_set_peak":max(s["host_working_set"] for s in samples),"host_private_peak":max(s["host_private"] for s in samples),"sampling_duration_seconds":samples[-1]["seconds"],"long_duration_performance_tested":False}
+report={"status":"pass","version":VERSION,"exe":str(exe),"sha256":hashlib.sha256(exe.read_bytes()).hexdigest(),"developer_path_removed":True,"core_test_count":core["passed_count"],"native_ui_check_count":len(native["checks"]),"native_ui_process_exit":process.returncode,"native_hotkeys_verified_on_owned_fixtures":native["native_hotkey_input_verified_on_owned_fixtures"],"real_game_tested":False,"gameplay_actions_sent":0,"host_working_set_peak":max(s["host_working_set"] for s in samples),"host_private_peak":max(s["host_private"] for s in samples),"sampling_duration_seconds":samples[-1]["seconds"],"long_duration_performance_tested":False}
 report["engine_sha256"]=hashlib.sha256((exe.parent/"TLBBEngine.dll").read_bytes()).hexdigest()
 report["runtime_sha256"]=hashlib.sha256((exe.parent/"TLBBRuntime.dll").read_bytes()).hexdigest()
-report["resident_fixture"]=json.loads((ROOT/"artifacts/resident-benchmark-0.15.0.json").read_text(encoding="utf-8"))
+# Historical baseline maintained separately from the checks for this build.
+report["historical_resident_fixture"]=json.loads((ROOT/"artifacts/resident-benchmark-0.15.0.json").read_text(encoding="utf-8"))
 report["resident_engine_live_tested"]=False
 report["resources"]=assets
 (out/"resource-samples.json").write_text(json.dumps(samples,indent=2)+"\n",encoding="utf-8")
-(ROOT/"artifacts/release-verification-0.15.0.json").write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
+VERIFICATION.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
 print(json.dumps(report,ensure_ascii=False))

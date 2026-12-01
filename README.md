@@ -1,4 +1,8 @@
-# TLBB 客户端 0.15.0 · 原 Lua 规则库与执行接线
+# TLBB 客户端
+
+当前源码版本见 [VERSION](VERSION)，功能变更见 [PROGRESS.md](PROGRESS.md)。
+
+需要安装包时，双击项目根目录的 `build-installer.cmd`，或在 PowerShell 中运行 `.\build-installer.cmd`。脚本编译并完成校验后，将安装器写入 `dist/packages/TLBBClient-<版本>-Setup.exe`。只想查询版本、输出路径和文件是否已经存在时，运行 `.\build-installer.cmd -ShowPaths`。下面各节保留对应批次的历史路径。
 
 2026-10-29 水牢更新：两段任务、入场实打、原路线巡战、出口、内外任务交付及顺序列表回执已写入独立流程；修正原非战斗声明。见 [水牢交接](docs/WATER_PRISON_HANDOFF.md)。已编译及离线回归，游戏由用户测试，本批未打包。
 
